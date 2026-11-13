@@ -21,8 +21,14 @@ GRANT USAGE ON SCHEMA indexing TO index_app;
 REVOKE DELETE ON ALL TABLES IN SCHEMA indexing FROM index_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE index_migrator IN SCHEMA indexing REVOKE ALL ON TABLES FROM index_app;
 SELECT format('GRANT SELECT, INSERT, UPDATE ON TABLE %s TO index_app', name)
-  FROM (VALUES ('indexing.inbox'), ('indexing.state'), ('indexing.reconcile_runs'), ('indexing.repairs'), ('indexing.recovery_jobs')) AS required(name)
+  FROM (VALUES ('indexing.inbox'), ('indexing.state'), ('indexing.reconcile_runs'), ('indexing.repairs'), ('indexing.recovery_jobs'), ('indexing.generation_state')) AS required(name)
   WHERE to_regclass(name) IS NOT NULL \gexec
 SELECT 'REVOKE UPDATE ON indexing.event_admissions FROM index_app' WHERE to_regclass('indexing.event_admissions') IS NOT NULL \gexec
 SELECT 'GRANT SELECT, INSERT ON indexing.event_admissions TO index_app' WHERE to_regclass('indexing.event_admissions') IS NOT NULL \gexec
+SELECT 'GRANT SELECT,UPDATE ON indexing.receipt_ack_cursor TO index_app' WHERE to_regclass('indexing.receipt_ack_cursor') IS NOT NULL \gexec
+SELECT 'GRANT SELECT,UPDATE ON indexing.generation_control TO index_app' WHERE to_regclass('indexing.generation_control') IS NOT NULL \gexec
+SELECT 'GRANT SELECT,INSERT ON indexing.generations,indexing.generation_intents,indexing.generation_operations TO index_app' WHERE to_regclass('indexing.generations') IS NOT NULL \gexec
+SELECT 'GRANT UPDATE(lifecycle,collection_ready,validation_run,recovery_required) ON indexing.generations TO index_app' WHERE to_regclass('indexing.generations') IS NOT NULL \gexec
+SELECT 'GRANT UPDATE(status,attempts,last_error) ON indexing.generation_intents TO index_app' WHERE to_regclass('indexing.generation_intents') IS NOT NULL \gexec
+SELECT 'GRANT UPDATE(phase,run_id,attempts,last_error,retry_at) ON indexing.generation_operations TO index_app' WHERE to_regclass('indexing.generation_operations') IS NOT NULL \gexec
 SQL

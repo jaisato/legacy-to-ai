@@ -45,3 +45,11 @@ reconcile:
 .PHONY: backfill
 backfill:
 	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /recover.py backfill
+
+.PHONY: reindex generation-status test-real-generations
+reindex:
+	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /generations.py rebuild --template v2
+generation-status:
+	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /generations.py generation-status
+test-real-generations:
+	python3 scripts/test-real-generations.py

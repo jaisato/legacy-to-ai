@@ -78,9 +78,11 @@ class ContractTest {
     var vector = mock(VectorIndex.class);
     var model = mock(EmbeddingModel.class);
     when(model.embed("query")).thenReturn(new float[1024]);
-    when(vector.search(eq(tenant), any(), eq(3), isNull()))
+    when(vector.search(eq(Generation.LEGACY), eq(tenant), any(), eq(3), isNull()))
         .thenReturn(List.of(new VectorIndex.Candidate("product", id, 2, .9)));
-    var controller = new SearchController(vector, model, "test-service-token-that-is-long-enough");
+    var controller =
+        new SearchController(
+            generations(), vector, model, "test-service-token-that-is-long-enough");
     MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
     String auth = "Bearer test-service-token-that-is-long-enough";
     mvc.perform(post("/internal/v1/search").contentType("application/json").content("{}"))
@@ -138,14 +140,24 @@ class ContractTest {
   void readinessProbesDependenciesEachTime() {
     var vectors = mock(VectorIndex.class);
     ObjectProvider<KafkaReceiver> provider = mock(ObjectProvider.class);
-    var health = new IndexDependenciesHealthIndicator(vectors, provider);
+    var health = new IndexDependenciesHealthIndicator(generations(), vectors, provider);
     assertThat(health.health().getStatus()).isEqualTo(Status.UP);
     var receiver = mock(KafkaReceiver.class);
     when(provider.getIfAvailable()).thenReturn(receiver);
     assertThat(health.health().getStatus()).isEqualTo(Status.DOWN);
     when(receiver.isConnected()).thenReturn(true);
     assertThat(health.health().getStatus()).isEqualTo(Status.UP);
-    doThrow(new IllegalStateException()).when(vectors).probe();
+    doThrow(new IllegalStateException()).when(vectors).verify(Generation.LEGACY);
     assertThat(health.health().getStatus()).isEqualTo(Status.DOWN);
+  }
+
+  private Generations generations() {
+    var service = mock(Generations.class);
+    when(service.read(any()))
+        .thenAnswer(
+            invocation ->
+                ((java.util.function.Function<Generation, Object>) invocation.getArgument(0))
+                    .apply(Generation.LEGACY));
+    return service;
   }
 }

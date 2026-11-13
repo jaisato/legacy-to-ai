@@ -15,6 +15,7 @@ final class EventAdmission {
   }
 
   static Result reserve(JdbcTemplate db, Notification event, String hash) {
+    MaintenanceFence.shared(db);
     int inserted =
         db.update(
             "INSERT INTO indexing.event_admissions(event_id,event_hash) VALUES(?,?) ON CONFLICT DO NOTHING",
@@ -36,5 +37,6 @@ final class EventAdmission {
         event.type(),
         event.id(),
         event.version());
+    Generation.desire(db, event.tenantId(), event.type(), event.id(), event.version());
   }
 }

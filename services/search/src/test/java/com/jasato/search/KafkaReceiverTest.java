@@ -79,6 +79,20 @@ class KafkaReceiverTest {
         await(() -> db.queryForObject("SELECT count(*) FROM indexing.inbox", Integer.class) == 1);
         var partition = new TopicPartition("legacy.events.product", 0);
         await(() -> offset(admin, partition) == 1);
+        db.update("UPDATE indexing.generation_control SET gated=true");
+        var newer = new ObjectMapper().readTree(event);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) newer)
+            .put("event_id", UUID.randomUUID().toString());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) newer).put("aggregate_version", 2);
+        producer
+            .send(new ProducerRecord<>("legacy.events.product", key, newer.toString()))
+            .get(10, TimeUnit.SECONDS);
+        Thread.sleep(1800);
+        assertThat(offset(admin, partition)).isEqualTo(1);
+        assertThat(db.queryForObject("SELECT count(*) FROM indexing.inbox", Integer.class))
+            .isEqualTo(1);
+        db.update("UPDATE indexing.generation_control SET gated=false");
+        await(() -> offset(admin, partition) == 2);
         assertThat(receiver.isRunning()).isTrue();
         assertThat(receiver.isConnected()).isTrue();
         receiver.stop();
@@ -90,9 +104,9 @@ class KafkaReceiverTest {
             .all()
             .get(10, TimeUnit.SECONDS);
         receiver.start();
-        await(() -> offset(admin, partition) == 1);
+        await(() -> offset(admin, partition) == 2);
         assertThat(db.queryForObject("SELECT count(*) FROM indexing.inbox", Integer.class))
-            .isEqualTo(1);
+            .isEqualTo(2);
         // Fail receipt persistence. Retry must retain this broker offset across consumer
         // recreation.
         db.execute("ALTER TABLE indexing.inbox RENAME TO inbox_offline");
@@ -100,9 +114,9 @@ class KafkaReceiverTest {
             .send(new ProducerRecord<>("legacy.events.product", key, "invalid"))
             .get(10, TimeUnit.SECONDS);
         Thread.sleep(1800);
-        assertThat(offset(admin, partition)).isEqualTo(1);
+        assertThat(offset(admin, partition)).isEqualTo(2);
         db.execute("ALTER TABLE indexing.inbox_offline RENAME TO inbox");
-        await(() -> offset(admin, partition) == 2);
+        await(() -> offset(admin, partition) == 3);
         assertThat(
                 db.queryForObject(
                     "SELECT count(*) FROM indexing.inbox WHERE status='quarantined'",

@@ -90,7 +90,7 @@ class RecoveryKafkaTest {
   @BeforeEach
   void reset() {
     admin.execute(
-        "TRUNCATE indexing.inbox,indexing.state,indexing.event_admissions,indexing.recovery_jobs");
+        "TRUNCATE indexing.generation_state,indexing.inbox,indexing.state,indexing.event_admissions,indexing.recovery_jobs");
     var ds = new DriverManagerDataSource(pg.getJdbcUrl(), "index_app", "test-recovery");
     db = new JdbcTemplate(ds);
     tx = new IndexConfig().transactions(ds);
@@ -184,7 +184,8 @@ class RecoveryKafkaTest {
     due();
     jobs.processOne();
     assertThat(jobs.status(again).get("outcome")).isEqualTo("already_admitted");
-    admin.update("UPDATE indexing.state SET applied_version=desired_version,status='applied'");
+    admin.update(
+        "UPDATE indexing.generation_state SET applied_version=desired_version,status='applied'");
     due();
     while (jobs.processOne()) {}
     assertThat(jobs.status(request).get("status")).isEqualTo("complete");
