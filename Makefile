@@ -5,6 +5,7 @@ bootstrap:
 	bash scripts/bootstrap.sh
 local-up: bootstrap
 	$(COMPOSE) up --build --wait --wait-timeout 300
+	$(COMPOSE) run --rm --no-deps connector-init
 local-check:
 	bash scripts/local-check.sh
 local-down:
@@ -20,3 +21,7 @@ format:
 .PHONY: renew-demo
 renew-demo:
 	bash scripts/seed.sh --renew-tokens
+
+.PHONY: cdc-check
+cdc-check:
+	$(COMPOSE) run --rm --no-deps connector-init check
