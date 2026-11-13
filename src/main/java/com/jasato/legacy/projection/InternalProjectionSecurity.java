@@ -1,0 +1,62 @@
+package com.jasato.legacy.projection;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+@Configuration
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+public class InternalProjectionSecurity {
+  @Bean
+  @Order(0)
+  SecurityFilterChain internal(HttpSecurity http, @Value("${index.service-token:}") String token)
+      throws Exception {
+    return http.securityMatcher("/internal/**")
+        .csrf(c -> c.disable())
+        .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .requestCache(c -> c.disable())
+        .authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> res.setStatus(401)))
+        .addFilterBefore(
+            new OncePerRequestFilter() {
+              @Override
+              protected void doFilterInternal(
+                  HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                  throws ServletException, IOException {
+                SecurityContextHolder.clearContext();
+                String header = request.getHeader("Authorization");
+                if (token.length() >= 32
+                    && header != null
+                    && header.startsWith("Bearer ")
+                    && MessageDigest.isEqual(
+                        token.getBytes(StandardCharsets.UTF_8),
+                        header.substring(7).getBytes(StandardCharsets.UTF_8))) {
+                  SecurityContextHolder.getContext()
+                      .setAuthentication(
+                          new UsernamePasswordAuthenticationToken(
+                              "index-service", null, List.of()));
+                }
+                chain.doFilter(request, response);
+              }
+            },
+            UsernamePasswordAuthenticationFilter.class)
+        .build();
+  }
+}

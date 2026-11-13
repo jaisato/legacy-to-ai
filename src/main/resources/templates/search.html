@@ -1,0 +1,4 @@
+<!doctype html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Búsqueda · Legacy to AI</title><style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem}article{padding:1rem;border-bottom:1px solid #ddd}pre{white-space:pre-wrap;font:inherit}</style></head>
+<body><a href="/shop">Volver a la tienda</a><h1>Búsqueda</h1><form action="/shop/search" method="get"><label>Buscar <input name="q" maxlength="200" required th:value="${query}"></label><button>Buscar</button></form><p>Los resultados se comprueban con los datos y permisos actuales. Los cambios recientes pueden tardar en aparecer.</p><p th:if="${#lists.isEmpty(results)}">No hay resultados actuales disponibles.</p><article th:each="hit:${results}"><h2 th:text="${hit.source.title}"></h2><pre th:text="${hit.source.text}"></pre></article></body></html>
