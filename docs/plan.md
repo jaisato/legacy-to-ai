@@ -26,8 +26,8 @@ REST /api/v1 for customers/products/orders/search/assistant. Writes require idem
 
 | Phase | Feature PRs | Exit evidence | Status |
 |---|---|---|---|
-| 0 Foundation | Structure/contracts; Docker/CI | real PostgreSQL tests and local smoke passed; clean-clone and CI checks pending publication | implementation reviewed |
-| 1 Monolith | Identity/permissions; catalog/customers; orders/outbox | domain operations and atomic rollback proven | pending |
+| 0 Foundation | Structure/contracts; Docker/CI | real PostgreSQL tests, isolated clean clone and GitHub CI passed; PR #1 merged | complete |
+| 1 Monolith | Identity/permissions; catalog/customers; orders/outbox | 35 real PostgreSQL tests and independent review passed; three feature PRs awaiting integration | in progress |
 | 2 CDC | Debezium/Kafka; contracts/recovery | create/update/delete ordering and restart recovery | pending |
 | 3 Incremental index | Embeddings/Qdrant; idempotency/deletion | real model search; duplicates/stale/restart convergence | pending |
 | 4 Reconciliation | Inventory/repair; backfill/reindex | missing/stale/extra correction under concurrent writes | pending |

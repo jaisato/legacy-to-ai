@@ -11,3 +11,12 @@ local-down:
 	$(COMPOSE) down
 test:
 	bash scripts/test.sh
+.PHONY: seed format
+seed:
+	bash scripts/seed.sh
+format:
+	bash scripts/test.sh spotless:apply
+
+.PHONY: renew-demo
+renew-demo:
+	bash scripts/seed.sh --renew-tokens

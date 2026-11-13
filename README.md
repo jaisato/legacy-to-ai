@@ -1,17 +1,34 @@
 # Legacy to AI
 
-Private portfolio project: incremental AI over a Spring commerce monolith using transactional outbox and CDC.
+Private portfolio project: a Spring commerce monolith with transactional outbox,
+followed by CDC-driven incremental AI and analytical projections.
 
-**Current implementation: identity, customer/product catalogue and transactional outbox.** Browser sessions use BCrypt login and CSRF; API authentication uses hashed opaque Bearer tokens. Migration and runtime database roles are separate. Customer and product APIs now support optimistic versions, scoped idempotency and atomic outbox notifications. Orders, CDC, AI, analytics and remote deployment are not implemented yet. See [approved plan](docs/plan.md).
+The foundation is merged and verified. Phase 1 implements identity, catalogue,
+customers, orders and outbox. Independent review and staged local tests have
+passed; integration of the three feature PRs is pending. CDC, vectors, analytics and the assistant are still pending. See the
+[approved plan](docs/plan.md) and [domain/API contract](docs/domain.md).
 
-Requires native Docker Engine + Compose, Bash and Make. Java/Maven/Go are not required on the host.
+## Native Docker
+
+Requires Docker Engine and Compose on Linux or WSL2. No host Maven, Java, Go or
+Python installation is required.
 
 ```sh
 make local-up
+make seed
 make local-check
-make test
 ```
 
-UI: http://localhost:18081/. The local database is isolated and has no host port. `make local-down` preserves volumes. Credentials are generated into ignored `.env.local` with mode 0600.
+Open http://localhost:18081/shop and use a generated demo account from the private
+`.local/credentials/demo.json` file. Browser login uses its username/password; API
+calls use its token. `make renew-demo` refreshes the one-hour tokens without
+changing users. Do not publish the credential file.
 
-Tests use Docker-backed PostgreSQL through Testcontainers and need access to the Docker socket. Do not run untrusted code with that access. Production override is only groundwork; no remote deployment exists.
+`make test` runs the Java suite with real PostgreSQL in disposable containers and
+checks branch coverage. `make format` applies the Java formatter. `make local-down`
+stops only this stack and preserves its data volumes. The local wrapper isolates
+its configuration from inherited shell secrets and project names.
+
+Production configuration is groundwork, not a deployed service. Planned destination:
+Hetzner plus Cloudflare at `legacy-ai.jasato.com`. Remote access and deployment
+credentials have not been supplied. No infrastructure has been purchased.
