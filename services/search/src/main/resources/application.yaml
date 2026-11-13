@@ -1,0 +1,43 @@
+server:
+  port: 8081
+spring:
+  application:
+    name: legacy-search
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USER:index_app}
+    password: ${DATABASE_PASSWORD}
+    hikari:
+      maximum-pool-size: 8
+      connection-timeout: 3000
+      connection-init-sql: "SET statement_timeout = '5s'; SET lock_timeout = '3s'; SET idle_in_transaction_session_timeout = '60s'"
+      data-source-properties:
+        connectTimeout: 3
+        socketTimeout: 10
+        cancelSignalTimeout: 3
+  jdbc:
+    template:
+      query-timeout: 5s
+  flyway:
+    enabled: false
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,indexDependencies
+  endpoints:
+    web:
+      exposure:
+        include: health
+index:
+  service-token: ${INDEX_SERVICE_TOKEN:}
+  source-url: ${SOURCE_BASE_URL:http://app:8080}
+  qdrant-url: ${QDRANT_BASE_URL:http://qdrant:6333}
+  qdrant-key: ${QDRANT_API_KEY:}
+  ollama-url: ${OLLAMA_BASE_URL:http://ollama:11434}
+  model: ${EMBEDDING_MODEL:bge-m3:567m}
+  kafka-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+  enabled: ${INDEX_WORKER_ENABLED:true}
