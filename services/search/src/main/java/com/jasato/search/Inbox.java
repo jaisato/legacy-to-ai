@@ -57,7 +57,7 @@ public class Inbox {
           } // A historical quarantined offset requires explicit replay.
           EventAdmission.desire(db, event);
           db.update(
-              "UPDATE indexing.inbox SET status='done' WHERE event_id=? AND aggregate_version <= (SELECT applied_version FROM indexing.state WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?)",
+              "UPDATE indexing.inbox SET status='done' WHERE event_id=? AND aggregate_version <= (SELECT applied_version FROM indexing.generation_state WHERE generation_id=(SELECT active_id FROM indexing.generation_control) AND tenant_id=? AND aggregate_type=? AND aggregate_id=?)",
               event.eventId(),
               event.tenantId(),
               event.type(),

@@ -37,9 +37,11 @@ public class IndexConfig {
       @Value("${index.ollama-url}") String url, @Value("${index.model}") String model) {
     if (!model.equals("bge-m3:567m"))
       throw new IllegalArgumentException("Unverified embedding model");
-    return OllamaEmbeddingModel.builder()
-        .ollamaApi(OllamaApi.builder().baseUrl(url).restClientBuilder(http(20)).build())
-        .defaultOptions(OllamaEmbeddingOptions.builder().model(model).truncate(false).build())
-        .build();
+    return new VerifiedEmbeddings(
+        OllamaEmbeddingModel.builder()
+            .ollamaApi(OllamaApi.builder().baseUrl(url).restClientBuilder(http(20)).build())
+            .defaultOptions(OllamaEmbeddingOptions.builder().model(model).truncate(false).build())
+            .build(),
+        url);
   }
 }

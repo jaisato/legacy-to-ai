@@ -9,17 +9,23 @@ import org.springframework.stereotype.Component;
 @Profile("!migrate")
 public class IndexDependenciesHealthIndicator implements HealthIndicator {
   private final VectorIndex vectors;
+  private final Generations generations;
   private final ObjectProvider<KafkaReceiver> receiver;
 
   public IndexDependenciesHealthIndicator(
-      VectorIndex vectors, ObjectProvider<KafkaReceiver> receiver) {
+      Generations generations, VectorIndex vectors, ObjectProvider<KafkaReceiver> receiver) {
+    this.generations = generations;
     this.vectors = vectors;
     this.receiver = receiver;
   }
 
   public Health health() {
     try {
-      vectors.probe();
+      generations.read(
+          g -> {
+            vectors.verify(g);
+            return true;
+          });
       var consumer = receiver.getIfAvailable();
       if (consumer != null && !consumer.isConnected()) return Health.down().build();
       return Health.up().build();

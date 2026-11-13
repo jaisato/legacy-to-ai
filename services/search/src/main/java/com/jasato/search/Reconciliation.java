@@ -39,13 +39,26 @@ public class Reconciliation {
   }
 
   public UUID start() {
+    return start(null, false);
+  }
+
+  public UUID start(UUID requestedGeneration, boolean force) {
+    return start(requestedGeneration, force, false);
+  }
+
+  UUID start(UUID requestedGeneration, boolean force, boolean recovery) {
     return tx.execute(
         s -> {
+          if (recovery) MaintenanceFence.recovery(db, requestedGeneration);
+          else MaintenanceFence.shared(db);
+          UUID generation =
+              requestedGeneration == null ? Generation.active(db).id() : requestedGeneration;
           db.execute("SELECT pg_advisory_xact_lock(7410293)");
           var active =
               db.queryForList(
-                  "SELECT id FROM indexing.reconcile_runs WHERE phase IN ('inventory','physical','draining')",
-                  UUID.class);
+                  "SELECT id FROM indexing.reconcile_runs WHERE generation_id=? AND phase IN ('inventory','physical','draining')",
+                  UUID.class,
+                  generation);
           if (!active.isEmpty()) return active.getFirst();
           if (db.queryForObject("SELECT count(*) FROM indexing.reconcile_runs", Integer.class)
               >= 10000)
@@ -53,7 +66,12 @@ public class Reconciliation {
                 org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
                 "Reconciliation audit capacity reached");
           UUID id = UUID.randomUUID();
-          db.update("INSERT INTO indexing.reconcile_runs(id) VALUES(?)", id);
+          db.update(
+              "INSERT INTO indexing.reconcile_runs(id,generation_id,force_embeddings,generation_recovery) VALUES(?,?,?,?)",
+              id,
+              generation,
+              force,
+              recovery);
           return id;
         });
   }
@@ -61,6 +79,7 @@ public class Reconciliation {
   public String startBackfill(UUID id) {
     return tx.execute(
         s -> {
+          MaintenanceFence.shared(db);
           db.execute("SELECT pg_advisory_xact_lock(7410293)");
           var existing =
               db.queryForList(
@@ -70,12 +89,16 @@ public class Reconciliation {
                 ? "started"
                 : "request_conflict";
           if (db.queryForObject(
-                  "SELECT count(*) FROM indexing.reconcile_runs WHERE phase IN ('inventory','physical','draining')",
-                  Integer.class)
+                  "SELECT count(*) FROM indexing.reconcile_runs WHERE generation_id=? AND phase IN ('inventory','physical','draining')",
+                  Integer.class,
+                  Generation.active(db).id())
               > 0) return "waiting_for_inventory";
           if (db.queryForObject("SELECT count(*) FROM indexing.reconcile_runs", Integer.class)
               >= 10000) return "capacity_exceeded";
-          db.update("INSERT INTO indexing.reconcile_runs(id,force_embeddings) VALUES(?,true)", id);
+          db.update(
+              "INSERT INTO indexing.reconcile_runs(id,force_embeddings,generation_id) VALUES(?,true,?)",
+              id,
+              Generation.active(db).id());
           return "started";
         });
   }
@@ -115,17 +138,29 @@ public class Reconciliation {
   }
 
   public boolean advance() {
+    var candidates =
+        db.queryForList(
+            "SELECT id,generation_id,generation_recovery FROM indexing.reconcile_runs WHERE phase IN ('inventory','physical','draining') AND retry_at<=now() AND (NOT (SELECT gated FROM indexing.generation_control) OR generation_recovery) ORDER BY updated_at,created_at LIMIT 1");
+    if (candidates.isEmpty()) return false;
+    var candidate = candidates.getFirst();
     return Boolean.TRUE.equals(
         tx.execute(
             s -> {
-              MaintenanceFence.shared(db);
+              if (Boolean.TRUE.equals(candidate.get("generation_recovery")))
+                MaintenanceFence.recovery(db, (UUID) candidate.get("generation_id"));
+              else MaintenanceFence.shared(db);
               var rows =
                   db.queryForList(
-                      "SELECT * FROM indexing.reconcile_runs WHERE phase IN ('inventory','physical','draining') AND retry_at<=now() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED");
+                      "SELECT * FROM indexing.reconcile_runs WHERE id=? AND phase IN ('inventory','physical','draining') AND retry_at<=now() FOR UPDATE SKIP LOCKED",
+                      candidate.get("id"));
               if (rows.isEmpty()) return false;
               var run = rows.getFirst();
               UUID id = (UUID) run.get("id");
+              db.update(
+                  "UPDATE indexing.reconcile_runs SET updated_at=clock_timestamp() WHERE id=?", id);
               String phase = (String) run.get("phase");
+              Generation generation = Generation.get(db, (UUID) run.get("generation_id"));
+              requireRetained(generation);
               if (phase.equals("inventory")) {
                 try {
                   // Idempotent source run ID closes crash window between remote creation and local
@@ -152,14 +187,15 @@ public class Reconciliation {
                             .contains(item.path("aggregate_type").asText()))
                       throw new IllegalStateException("Invalid inventory entry");
                     db.update(
-                        "INSERT INTO indexing.repairs(id,run_id,tenant_id,aggregate_type,aggregate_id,source_version,force_embeddings) VALUES(?,?,?,?,?,?,?)",
+                        "INSERT INTO indexing.repairs(id,run_id,tenant_id,aggregate_type,aggregate_id,source_version,force_embeddings,generation_id) VALUES(?,?,?,?,?,?,?,?)",
                         UUID.randomUUID(),
                         id,
                         UUID.fromString(item.path("tenant_id").asText()),
                         item.path("aggregate_type").asText(),
                         UUID.fromString(item.path("aggregate_id").asText()),
                         item.path("aggregate_version").asLong(),
-                        run.get("force_embeddings"));
+                        run.get("force_embeddings"),
+                        generation.id());
                     cursor = next;
                   }
                   db.update(
@@ -173,19 +209,28 @@ public class Reconciliation {
                       id);
                 }
               } else if (phase.equals("physical")) {
-                var page = vectors.scroll(parse((String) run.get("point_cursor")));
+                var page = vectors.scroll(generation, parse((String) run.get("point_cursor")));
                 if (!capacity(id, page.path("points").size())) return true;
                 for (var point : page.path("points"))
                   db.update(
-                      "INSERT INTO indexing.repairs(id,run_id,point_id) VALUES(?,?,?)",
+                      "INSERT INTO indexing.repairs(id,run_id,point_id,generation_id) VALUES(?,?,?,?)",
                       UUID.randomUUID(),
                       id,
-                      point.path("id").toString());
+                      point.path("id").toString(),
+                      generation.id());
                 var next = page.path("next_page_offset");
                 db.update(
                     "UPDATE indexing.reconcile_runs SET point_cursor=?,phase=?,updated_at=now() WHERE id=?",
                     next.isNull() || next.isMissingNode() ? null : next.toString(),
                     next.isNull() || next.isMissingNode() ? "draining" : "physical",
+                    id);
+              } else if (Boolean.TRUE.equals(
+                  db.queryForObject(
+                      "SELECT EXISTS(SELECT 1 FROM indexing.repairs WHERE run_id=? AND status='failed')",
+                      Boolean.class,
+                      id))) {
+                db.update(
+                    "UPDATE indexing.reconcile_runs SET phase='expired',last_error='repair_failed' WHERE id=?",
                     id);
               } else if (db.queryForObject(
                       "SELECT count(*) FROM indexing.repairs WHERE run_id=? AND status<>'done'",
@@ -205,14 +250,23 @@ public class Reconciliation {
     // state.
     var candidates =
         db.queryForList(
-            "SELECT id,point_id FROM indexing.repairs WHERE status='pending' AND retry_at<=now() ORDER BY retry_at LIMIT 1");
+            "SELECT j.id,j.point_id,j.generation_id,r.generation_recovery FROM indexing.repairs j JOIN indexing.reconcile_runs r ON r.id=j.run_id WHERE j.status='pending' AND j.retry_at<=now() AND r.phase IN ('inventory','physical','draining') AND (NOT (SELECT gated FROM indexing.generation_control) OR r.generation_recovery) ORDER BY j.retry_at LIMIT 1");
     if (candidates.isEmpty()) return false;
     var candidate = candidates.getFirst();
     return Boolean.TRUE.equals(
         tx.execute(
             s -> {
-              if (candidate.get("point_id") == null) MaintenanceFence.shared(db);
-              else MaintenanceFence.exclusive(db);
+              boolean recovering = Boolean.TRUE.equals(candidate.get("generation_recovery"));
+              if (candidate.get("point_id") == null) {
+                if (recovering)
+                  MaintenanceFence.recovery(db, (UUID) candidate.get("generation_id"));
+                else MaintenanceFence.shared(db);
+              } else {
+                MaintenanceFence.exclusive(db);
+                if (!recovering
+                    || !MaintenanceFence.recovering(db, (UUID) candidate.get("generation_id")))
+                  MaintenanceFence.open(db);
+              }
               var jobs =
                   db.queryForList(
                       "SELECT * FROM indexing.repairs WHERE id=? AND status='pending' AND retry_at<=now() FOR UPDATE SKIP LOCKED",
@@ -220,16 +274,19 @@ public class Reconciliation {
               if (jobs.isEmpty()) return false;
               var job = jobs.getFirst();
               UUID jobId = (UUID) job.get("id");
+              Generation generation = Generation.get(db, (UUID) job.get("generation_id"));
+              requireRetained(generation);
               try {
                 String outcome = "source_checked";
                 if (job.get("point_id") == null) {
                   repairAggregate(
+                      generation,
                       (UUID) job.get("tenant_id"),
                       (String) job.get("aggregate_type"),
                       (UUID) job.get("aggregate_id"),
                       ((Number) job.get("source_version")).longValue(),
                       Boolean.TRUE.equals(job.get("force_embeddings")));
-                } else outcome = repairPoint(parse((String) job.get("point_id")));
+                } else outcome = repairPoint(generation, parse((String) job.get("point_id")));
                 db.update(
                     "UPDATE indexing.repairs SET status='done',last_error=NULL,outcome=? WHERE id=?",
                     outcome,
@@ -248,7 +305,8 @@ public class Reconciliation {
             }));
   }
 
-  private void repairAggregate(UUID tenant, String type, UUID id, long version, boolean force) {
+  private void repairAggregate(
+      Generation generation, UUID tenant, String type, UUID id, long version, boolean force) {
     db.update(
         "INSERT INTO indexing.state(tenant_id,aggregate_type,aggregate_id,desired_version) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
         tenant,
@@ -262,6 +320,7 @@ public class Reconciliation {
             type,
             id);
     worker.applyCurrent(
+        generation,
         tenant,
         type,
         id,
@@ -269,8 +328,8 @@ public class Reconciliation {
         !force);
   }
 
-  private String repairPoint(JsonNode pointId) {
-    var point = vectors.point(pointId);
+  private String repairPoint(Generation generation, JsonNode pointId) {
+    var point = vectors.point(generation, pointId);
     if (point == null) return "already_absent";
     var payload = point.path("payload");
     UUID tenant, id;
@@ -282,7 +341,7 @@ public class Reconciliation {
       if (!Set.of("product", "order", "customer").contains(type) || version < 1)
         throw new IllegalArgumentException();
     } catch (IllegalArgumentException malformed) {
-      vectors.deletePoint(pointId);
+      vectors.deletePoint(generation, pointId);
       return "malformed_removed";
     }
     db.update(
@@ -299,12 +358,9 @@ public class Reconciliation {
     // A 404 is absence; 5xx and transport errors propagate without deleting.
     var current = source.get(tenant, type, id);
     if (current == null) {
-      vectors.deletePoint(pointId);
-      db.update(
-          "UPDATE indexing.state SET applied_version=greatest(applied_version,desired_version),deleted=true,status='applied',content_hash=NULL,updated_at=now() WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?",
-          tenant,
-          type,
-          id);
+      vectors.deletePoint(generation, pointId);
+      worker.applyCurrent(
+          generation, tenant, type, id, ((Number) state.get("desired_version")).longValue(), true);
       return "orphan_removed";
     }
     if (!current.tenantId().equals(tenant)
@@ -314,6 +370,7 @@ public class Reconciliation {
     if (version > current.version())
       return "future_preserved"; // Never remove future points, even when metadata is inconsistent.
     worker.applyCurrent(
+        generation,
         tenant,
         type,
         id,
@@ -323,8 +380,8 @@ public class Reconciliation {
     // repaired point.
     if (current.deleted()
         || type.equals("customer")
-        || !pointId.asText().equals(VectorIndex.pointId(current).toString()))
-      vectors.deletePoint(pointId);
+        || !pointId.asText().equals(generation.pointId(current).toString()))
+      vectors.deletePoint(generation, pointId);
     return "point_checked";
   }
 
@@ -333,13 +390,21 @@ public class Reconciliation {
     int current =
         db.queryForObject(
             "SELECT count(*) FROM indexing.repairs WHERE run_id=?", Integer.class, run);
-    if (total + additional > 1000000 || current + additional > 200000) {
+    if (total + additional > 2000000 || current + additional > 400000) {
       db.update(
           "UPDATE indexing.reconcile_runs SET phase='capacity_exceeded',last_error='repair_capacity_exceeded',updated_at=now() WHERE id=?",
           run);
       return false;
     }
     return true;
+  }
+
+  private void requireRetained(Generation generation) {
+    if (db.queryForObject(
+            "SELECT count(*) FROM indexing.generations WHERE id=? AND collection_ready AND lifecycle IN ('active','building','validating','retired')",
+            Integer.class,
+            generation.id())
+        != 1) throw new IllegalStateException("Generation unavailable");
   }
 
   private JsonNode parse(String value) {

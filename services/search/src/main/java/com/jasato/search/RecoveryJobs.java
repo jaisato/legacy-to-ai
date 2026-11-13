@@ -160,9 +160,14 @@ public class RecoveryJobs {
 
   private void retryProjection(Map<String, Object> job) {
     UUID id = (UUID) job.get("id");
+    db.queryForList(
+        "SELECT * FROM indexing.state WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=? FOR UPDATE",
+        job.get("tenant_id"),
+        job.get("aggregate_type"),
+        job.get("aggregate_id"));
     var states =
         db.queryForList(
-            "SELECT * FROM indexing.state WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=? FOR UPDATE",
+            "SELECT s.* FROM indexing.generation_state s JOIN indexing.generation_control c ON c.active_id=s.generation_id WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=? FOR UPDATE OF s",
             job.get("tenant_id"),
             job.get("aggregate_type"),
             job.get("aggregate_id"));
@@ -177,7 +182,7 @@ public class RecoveryJobs {
       return;
     }
     db.update(
-        "UPDATE indexing.state SET status='pending',attempts=0,retry_at=now(),last_error=NULL WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?",
+        "UPDATE indexing.generation_state SET status='pending',attempts=0,retry_at=now(),last_error=NULL WHERE generation_id=(SELECT active_id FROM indexing.generation_control) AND tenant_id=? AND aggregate_type=? AND aggregate_id=?",
         job.get("tenant_id"),
         job.get("aggregate_type"),
         job.get("aggregate_id"));
@@ -254,7 +259,7 @@ public class RecoveryJobs {
     } else {
       var state =
           db.queryForMap(
-              "SELECT applied_version,status FROM indexing.state WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?",
+              "SELECT applied_version,status FROM indexing.generation_state WHERE generation_id=(SELECT active_id FROM indexing.generation_control) AND tenant_id=? AND aggregate_type=? AND aggregate_id=?",
               job.get("tenant_id"),
               job.get("aggregate_type"),
               job.get("aggregate_id"));

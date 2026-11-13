@@ -17,11 +17,14 @@ public class SearchController {
   private final VectorIndex vectors;
   private final EmbeddingModel embeddings;
   private final String expected;
+  private final Generations generations;
 
   public SearchController(
+      Generations generations,
       VectorIndex vectors,
       EmbeddingModel embeddings,
       @Value("${index.service-token}") String token) {
+    this.generations = generations;
     this.vectors = vectors;
     this.embeddings = embeddings;
     this.expected = "Bearer " + token;
@@ -43,11 +46,14 @@ public class SearchController {
         || !Set.of("ADMIN", "OPERATOR", "CUSTOMER").contains(String.valueOf(query.role()))
         || ("CUSTOMER".equals(query.role()) && query.customerId() == null))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-    return vectors.search(
-        query.tenantId(),
-        embeddings.embed(query.query()),
-        query.limit(),
-        "CUSTOMER".equals(query.role()) ? query.customerId() : null);
+    return generations.read(
+        g ->
+            vectors.search(
+                g,
+                query.tenantId(),
+                embeddings.embed(query.query()),
+                query.limit(),
+                "CUSTOMER".equals(query.role()) ? query.customerId() : null));
   }
 
   public record Query(
