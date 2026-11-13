@@ -25,11 +25,21 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class InternalProjectionSecurity {
   @Bean
+  @Order(-1)
+  SecurityFilterChain inventory(HttpSecurity http, @Value("${index.admin-token:}") String token)
+      throws Exception {
+    return authenticated(http.securityMatcher("/internal/v1/inventory/**"), token);
+  }
+
+  @Bean
   @Order(0)
   SecurityFilterChain internal(HttpSecurity http, @Value("${index.service-token:}") String token)
       throws Exception {
-    return http.securityMatcher("/internal/**")
-        .csrf(c -> c.disable())
+    return authenticated(http.securityMatcher("/internal/**"), token);
+  }
+
+  private SecurityFilterChain authenticated(HttpSecurity http, String token) throws Exception {
+    return http.csrf(c -> c.disable())
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .requestCache(c -> c.disable())
         .authorizeHttpRequests(a -> a.anyRequest().authenticated())

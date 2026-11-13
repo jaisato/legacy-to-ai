@@ -44,6 +44,7 @@ class IndexIntegrationTest {
   static HttpServer fixture;
   static JdbcTemplate admin;
   static final AtomicReference<Projection> projection = new AtomicReference<>();
+  static final AtomicReference<Runnable> sourceHook = new AtomicReference<>(() -> {});
   static final AtomicInteger sourceStatus = new AtomicInteger(200);
   static final AtomicInteger embeddingCalls = new AtomicInteger();
   static final AtomicInteger embeddingStatus = new AtomicInteger(200);
@@ -80,6 +81,7 @@ class IndexIntegrationTest {
           sourceCalls.incrementAndGet();
           credential.set(exchange.getRequestHeaders().getFirst("Authorization"));
           byte[] body = json.writeValueAsBytes(projection.get());
+          sourceHook.get().run();
           exchange.getResponseHeaders().set("Content-Type", "application/json");
           exchange.sendResponseHeaders(sourceStatus.get(), body.length);
           exchange.getResponseBody().write(body);
@@ -109,7 +111,8 @@ class IndexIntegrationTest {
 
   @BeforeEach
   void setup() {
-    admin.execute("TRUNCATE indexing.inbox,indexing.state");
+    admin.execute(
+        "TRUNCATE indexing.inbox,indexing.state,indexing.repairs,indexing.reconcile_runs");
     String qurl = "http://" + qdrant.getHost() + ":" + qdrant.getMappedPort(6333);
     qhttp = IndexConfig.http(5).baseUrl(qurl).build();
     qhttp.delete().uri("/collections/" + VectorIndex.COLLECTION).retrieve().toBodilessEntity();
@@ -131,6 +134,7 @@ class IndexIntegrationTest {
     embeddingCalls.set(0);
     embeddingStatus.set(200);
     sourceCalls.set(0);
+    sourceHook.set(() -> {});
   }
 
   static float[] vector() {
@@ -419,5 +423,555 @@ class IndexIntegrationTest {
         .isInstanceOf(IllegalArgumentException.class);
     new IndexWorker(db, tx, source, vectors, embeddings, false).scheduled();
     worker.scheduled();
+  }
+
+  Reconciliation reconciliation() {
+    return new Reconciliation(db, tx, source, vectors, worker, json, true);
+  }
+
+  UUID enqueue(UUID run, Projection p) {
+    UUID job = UUID.randomUUID();
+    db.update(
+        "INSERT INTO indexing.repairs(id,run_id,tenant_id,aggregate_type,aggregate_id,source_version) VALUES(?,?,?,?,?,?)",
+        job,
+        run,
+        p.tenantId(),
+        p.type(),
+        p.id(),
+        p.version());
+    return job;
+  }
+
+  void enqueuePoint(UUID run, Object point) {
+    db.update(
+        "INSERT INTO indexing.repairs(id,run_id,point_id) VALUES(?,?,?)",
+        UUID.randomUUID(),
+        run,
+        json.valueToTree(point).toString());
+  }
+
+  @Test
+  void physicallyLostAndCorruptedPointsRepairWithoutInboxReplay() throws Exception {
+    inbox.receive(event("product", 1));
+    worker.processOne();
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    assertThat(reconcile.start()).isEqualTo(run);
+    vectors.deletePoint(json.valueToTree(VectorIndex.pointId(p(1, false)).toString()));
+    enqueue(run, p(1, false));
+    assertThat(reconcile.repairOne()).isTrue();
+    assertThat(vectors.search(tenant, vector(), 10)).hasSize(1);
+    assertThat(embeddingCalls.get()).isEqualTo(2);
+    enqueue(run, p(1, false));
+    reconcile.repairOne();
+    assertThat(embeddingCalls.get()).isEqualTo(2);
+    qhttp
+        .post()
+        .uri("/collections/" + VectorIndex.COLLECTION + "/points/payload?wait=true")
+        .body(
+            Map.of(
+                "points",
+                List.of(VectorIndex.pointId(p(1, false))),
+                "payload",
+                Map.of("content_hash", "corrupted")))
+        .retrieve()
+        .toBodilessEntity();
+    enqueue(run, p(1, false));
+    reconcile.repairOne();
+    assertThat(embeddingCalls.get()).isEqualTo(3);
+    assertThat(vectors.matches(p(1, false), Hashes.sha256("Synthetic monitor\nUSB C display")))
+        .isTrue();
+    assertThat(reconcile.repairOne()).isFalse();
+    assertThat(reconcile.status(run).get("repairs")).isNotNull();
+    assertThatThrownBy(() -> reconcile.status(UUID.randomUUID()))
+        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+  }
+
+  @Test
+  void physicalStaleOrphanMalformedFutureAndLateDeletedPoints() throws Exception {
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    projection.set(p(3, false));
+    vectors.upsert(p(1, false), vector());
+    vectors.upsert(p(3, false), vector());
+    vectors.upsert(p(4, false), vector());
+    enqueuePoint(run, VectorIndex.pointId(p(1, false)).toString());
+    reconcile.repairOne();
+    assertThat(vectors.search(tenant, vector(), 10))
+        .extracting(VectorIndex.Candidate::version)
+        .containsExactlyInAnyOrder(3L, 4L);
+    enqueuePoint(run, VectorIndex.pointId(p(4, false)).toString());
+    reconcile.repairOne();
+    assertThat(vectors.search(tenant, vector(), 10)).hasSize(2);
+    UUID extra = UUID.randomUUID();
+    qhttp
+        .put()
+        .uri("/collections/" + VectorIndex.COLLECTION + "/points?wait=true")
+        .body(
+            Map.of(
+                "points",
+                List.of(
+                    Map.of(
+                        "id",
+                        extra,
+                        "vector",
+                        vector(),
+                        "payload",
+                        Map.of("arbitrary", "never persist this value")))))
+        .retrieve()
+        .toBodilessEntity();
+    enqueuePoint(run, extra.toString());
+    reconcile.repairOne();
+    assertThat(vectors.point(json.valueToTree(extra.toString()))).isNull();
+    sourceStatus.set(503);
+    enqueuePoint(run, VectorIndex.pointId(p(3, false)).toString());
+    reconcile.repairOne();
+    assertThat(vectors.point(json.valueToTree(VectorIndex.pointId(p(3, false)).toString())))
+        .isNotNull();
+    sourceStatus.set(404);
+    admin.update("UPDATE indexing.repairs SET retry_at=now()");
+    reconcile.repairOne();
+    assertThat(vectors.point(json.valueToTree(VectorIndex.pointId(p(3, false)).toString())))
+        .isNull();
+    sourceStatus.set(200);
+    projection.set(p(5, true));
+    inbox.receive(event("product", 5));
+    worker.processOne();
+    vectors.upsert(
+        p(1, false), vector()); // request admitted before deletion completes remotely late
+    enqueuePoint(run, VectorIndex.pointId(p(1, false)).toString());
+    reconcile.repairOne();
+    assertThat(vectors.search(tenant, vector(), 10)).isEmpty();
+    assertThat(state()).containsEntry("applied_version", 5L).containsEntry("deleted", true);
+    enqueuePoint(run, extra.toString());
+    reconcile.repairOne();
+    assertThat(reconcile.repairOne()).isFalse();
+  }
+
+  @Test
+  void repairFailureRollsBackAcknowledgementAndDoesNotLoseQueue() throws Exception {
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    enqueue(run, p(1, false));
+    embeddingStatus.set(503);
+    reconcile.repairOne();
+    assertThat(db.queryForObject("SELECT status FROM indexing.repairs", String.class))
+        .isEqualTo("pending");
+    assertThat(db.queryForObject("SELECT attempts FROM indexing.repairs", Integer.class))
+        .isEqualTo(1);
+    embeddingStatus.set(200);
+    admin.update("UPDATE indexing.repairs SET retry_at=now()");
+    var restarted = reconciliation();
+    restarted.repairOne();
+    assertThat(state().get("applied_version")).isEqualTo(1L);
+    assertThat(db.queryForObject("SELECT status FROM indexing.repairs", String.class))
+        .isEqualTo("done");
+  }
+
+  @Test
+  void inventoryCursorAndPhysicalScanResumeDurably() throws Exception {
+    var runId = new AtomicReference<UUID>();
+    var cursors = new ArrayList<Long>();
+    fixture.createContext(
+        "/internal/v1/inventory",
+        exchange -> {
+          UUID run =
+              UUID.fromString(
+                  exchange.getRequestURI().getPath().substring("/internal/v1/inventory/".length()));
+          runId.set(run);
+          Map<String, Object> body = Map.of();
+          if (exchange.getRequestMethod().equals("GET")) {
+            long after = Long.parseLong(exchange.getRequestURI().getQuery().split("[=&]")[1]);
+            cursors.add(after);
+            body =
+                Map.of(
+                    "item_count",
+                    1,
+                    "run_id",
+                    run,
+                    "items",
+                    after == 0
+                        ? List.of(
+                            Map.of(
+                                "position",
+                                1,
+                                "tenant_id",
+                                tenant,
+                                "aggregate_type",
+                                "product",
+                                "aggregate_id",
+                                id,
+                                "aggregate_version",
+                                1))
+                        : List.of());
+          }
+          byte[] bytes = json.writeValueAsBytes(body);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, bytes.length);
+          exchange.getResponseBody().write(bytes);
+          exchange.close();
+        });
+    try {
+      var first = reconciliation();
+      assertThat(first.advance()).isFalse();
+      UUID run = first.start();
+      first.advance();
+      assertThat(first.status(run).get("inventory_cursor")).isEqualTo(1L);
+      var restarted = reconciliation();
+      restarted.advance();
+      assertThat(cursors).containsExactly(0L, 1L);
+      assertThat(restarted.status(run).get("phase")).isEqualTo("physical");
+      restarted.repairOne();
+      restarted.advance();
+      assertThat(restarted.status(run).get("phase")).isEqualTo("draining");
+      restarted.advance();
+      assertThat(restarted.status(run).get("phase")).isEqualTo("draining");
+      restarted.repairOne();
+      restarted.advance();
+      assertThat(restarted.status(run).get("phase")).isEqualTo("complete");
+      assertThat(restarted.advance()).isFalse();
+    } finally {
+      fixture.removeContext("/internal/v1/inventory");
+    }
+  }
+
+  @Test
+  void corruptedIdentityMetadataIsDetectedAndRepaired() throws Exception {
+    inbox.receive(event("product", 1));
+    worker.processOne();
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    var corrupt =
+        Map.of(
+            "tenant_id",
+            UUID.randomUUID().toString(),
+            "aggregate_type",
+            "order",
+            "aggregate_id",
+            UUID.randomUUID().toString(),
+            "aggregate_version",
+            9,
+            "model_revision",
+            "wrong",
+            "template_revision",
+            "v0",
+            "owner_id",
+            "wrong");
+    for (var entry : corrupt.entrySet()) {
+      qhttp
+          .post()
+          .uri("/collections/" + VectorIndex.COLLECTION + "/points/payload?wait=true")
+          .body(
+              Map.of(
+                  "points",
+                  List.of(VectorIndex.pointId(p(1, false))),
+                  "payload",
+                  Map.of(entry.getKey(), entry.getValue())))
+          .retrieve()
+          .toBodilessEntity();
+      enqueue(run, p(1, false));
+      reconcile.repairOne();
+      assertThat(vectors.matches(p(1, false), Hashes.sha256("Synthetic monitor\nUSB C display")))
+          .isTrue();
+    }
+  }
+
+  @Test
+  void physicalPaginationRetainsOpaqueNumericCursorAndRestart() {
+    vectors.initialize();
+    var points = new ArrayList<Map<String, Object>>();
+    for (int i = 1; i <= 101; i++)
+      points.add(Map.of("id", i, "vector", vector(), "payload", Map.of("bad", "metadata")));
+    qhttp
+        .put()
+        .uri("/collections/" + VectorIndex.COLLECTION + "/points?wait=true")
+        .body(Map.of("points", points))
+        .retrieve()
+        .toBodilessEntity();
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    admin.update("UPDATE indexing.reconcile_runs SET phase='physical' WHERE id=?", run);
+    reconcile.advance();
+    assertThat(reconcile.status(run).get("phase")).isEqualTo("physical");
+    assertThat(reconcile.status(run).get("point_cursor")).isNotNull();
+    var restarted = reconciliation();
+    restarted.advance();
+    assertThat(restarted.status(run).get("phase")).isEqualTo("draining");
+    while (restarted.repairOne()) {}
+    restarted.advance();
+    assertThat(restarted.status(run).get("phase")).isEqualTo("complete");
+    assertThat(vectors.scroll(null).path("points")).isEmpty();
+  }
+
+  @Test
+  void twoWorkersAndRepairSerializeSameAggregateAndPreserveNewestDelete() throws Exception {
+    inbox.receive(event("product", 1));
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    enqueue(run, p(1, false));
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(3);
+    try {
+      var second = new IndexWorker(db, tx, source, vectors, embeddings, true);
+      var tasks =
+          List.<java.util.concurrent.Callable<Boolean>>of(
+              worker::processOne, second::processOne, reconcile::repairOne);
+      for (var result : pool.invokeAll(tasks))
+        result.get(20, java.util.concurrent.TimeUnit.SECONDS);
+      assertThat(state().get("applied_version")).isEqualTo(1L);
+      assertThat(vectors.search(tenant, vector(), 10)).hasSize(1);
+      projection.set(p(2, true));
+      inbox.receive(event("product", 2));
+      enqueue(run, p(1, false));
+      for (var result : pool.invokeAll(tasks))
+        result.get(20, java.util.concurrent.TimeUnit.SECONDS);
+      assertThat(state()).containsEntry("applied_version", 2L).containsEntry("deleted", true);
+      assertThat(vectors.search(tenant, vector(), 10)).isEmpty();
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void emptySuccessNeverDeletesAndRepairRemainsPending() {
+    vectors.upsert(p(1, false), vector());
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    enqueuePoint(run, VectorIndex.pointId(p(1, false)).toString());
+    for (int status : List.of(204, 200)) {
+      sourceStatus.set(status);
+      projection.set(null);
+      admin.update("UPDATE indexing.repairs SET retry_at=now()");
+      reconcile.repairOne();
+      assertThat(vectors.point(json.valueToTree(VectorIndex.pointId(p(1, false)).toString())))
+          .isNotNull();
+      assertThat(db.queryForObject("SELECT status FROM indexing.repairs", String.class))
+          .isEqualTo("pending");
+    }
+    assertThat(db.queryForObject("SELECT attempts FROM indexing.repairs", Integer.class))
+        .isEqualTo(2);
+  }
+
+  @Test
+  void invalidInventoryPagesRollbackCursorAndExpiredSnapshotsAreExplicit() throws Exception {
+    var response = new AtomicReference<Object>();
+    var status = new AtomicInteger(200);
+    fixture.createContext(
+        "/internal/v1/inventory",
+        exchange -> {
+          byte[] body = json.writeValueAsBytes(response.get());
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(status.get(), body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+    try {
+      var reconcile = reconciliation();
+      UUID run = reconcile.start();
+      Map<String, Object> item =
+          Map.of(
+              "position",
+              1,
+              "tenant_id",
+              tenant,
+              "aggregate_type",
+              "product",
+              "aggregate_id",
+              id,
+              "aggregate_version",
+              1);
+      var invalids = new ArrayList<Object>();
+      invalids.add(null);
+      invalids.add(Map.of());
+      invalids.add(Map.of("run_id", run, "items", List.of(), "item_count", -1));
+      invalids.add(Map.of("run_id", run, "items", List.of(), "item_count", 100001));
+      invalids.add(Map.of("run_id", UUID.randomUUID(), "items", List.of(), "item_count", 0));
+      invalids.add(Map.of("run_id", run, "items", Map.of(), "item_count", 0));
+      invalids.add(
+          Map.of("run_id", run, "items", Collections.nCopies(101, item), "item_count", 101));
+      invalids.add(Map.of("run_id", run, "items", List.of(), "item_count", 1));
+      for (var change :
+          List.of(
+              Map.of("position", 2),
+              Map.of("aggregate_version", 0),
+              Map.of("aggregate_type", "unknown"))) {
+        var bad = new HashMap<String, Object>(item);
+        bad.putAll(change);
+        invalids.add(Map.of("run_id", run, "item_count", 1, "items", List.of(bad)));
+      }
+      for (var invalid : invalids) {
+        response.set(invalid);
+        assertThatThrownBy(reconcile::advance).isInstanceOf(RuntimeException.class);
+        assertThat(reconcile.status(run).get("inventory_cursor")).isEqualTo(0L);
+        assertThat(db.queryForObject("SELECT count(*) FROM indexing.repairs", Integer.class))
+            .isZero();
+      }
+      response.set(Map.of());
+      reconcile.scheduled();
+      assertThat(reconcile.status(run).get("last_error"))
+          .isEqualTo("dependency_or_contract_failure");
+      admin.update("UPDATE indexing.reconcile_runs SET retry_at=now()");
+      status.set(410);
+      reconcile.advance();
+      assertThat(reconcile.status(run).get("phase")).isEqualTo("expired");
+      new Reconciliation(db, tx, source, vectors, worker, json, false).scheduled();
+    } finally {
+      fixture.removeContext("/internal/v1/inventory");
+    }
+  }
+
+  @Test
+  void auditAndRepairCapacityFailExplicitly() throws Exception {
+    admin.update(
+        "INSERT INTO indexing.reconcile_runs(id,phase) SELECT gen_random_uuid(),'complete' FROM generate_series(1,10000)");
+    assertThatThrownBy(() -> reconciliation().start())
+        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    admin.execute("TRUNCATE indexing.repairs,indexing.reconcile_runs");
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    admin.update("UPDATE indexing.reconcile_runs SET phase='physical' WHERE id=?", run);
+    vectors.upsert(p(1, false), vector());
+    admin.update(
+        "INSERT INTO indexing.repairs(id,run_id,point_id,status) SELECT gen_random_uuid(),?,'1','done' FROM generate_series(1,200000)",
+        run);
+    reconcile.advance();
+    assertThat(reconcile.status(run).get("phase")).isEqualTo("capacity_exceeded");
+    assertThat(reconcile.status(run).get("last_error")).isEqualTo("repair_capacity_exceeded");
+  }
+
+  @Test
+  void heldRepairSerializesConcurrentNewerDeleteAndSecondWorker() throws Exception {
+    var reconcile = reconciliation();
+    UUID run = reconcile.start();
+    enqueue(run, p(1, false));
+    var entered = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var first = new AtomicBoolean(true);
+    sourceHook.set(
+        () -> {
+          if (first.getAndSet(false)) {
+            entered.countDown();
+            try {
+              if (!release.await(4, java.util.concurrent.TimeUnit.SECONDS))
+                throw new IllegalStateException("test latch timed out");
+            } catch (InterruptedException e) {
+              throw new RuntimeException(e);
+            }
+          }
+        });
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+    try {
+      var repair = pool.submit(reconcile::repairOne);
+      assertThat(entered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+      var second = new IndexWorker(db, tx, source, vectors, embeddings, true);
+      assertThat(second.processOne()).isFalse();
+      projection.set(p(2, true));
+      var event = event("product", 2);
+      var receipt = pool.submit(() -> inbox.receive(event));
+      long deadline = System.nanoTime() + java.time.Duration.ofSeconds(2).toNanos();
+      int blocked = 0;
+      while (System.nanoTime() < deadline) {
+        blocked =
+            admin.queryForObject(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'INSERT INTO indexing.state%'",
+                Integer.class);
+        if (blocked > 0) break;
+        Thread.sleep(10);
+      }
+      assertThat(blocked).isPositive();
+      release.countDown();
+      assertThat(repair.get(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+      receipt.get(10, java.util.concurrent.TimeUnit.SECONDS);
+      assertThat(second.processOne()).isTrue();
+      assertThat(state()).containsEntry("applied_version", 2L).containsEntry("deleted", true);
+      assertThat(vectors.search(tenant, vector(), 10)).isEmpty();
+      vectors.upsert(p(1, false), vector());
+      enqueuePoint(run, VectorIndex.pointId(p(1, false)).toString());
+      reconcile.repairOne();
+      assertThat(vectors.search(tenant, vector(), 10)).isEmpty();
+    } finally {
+      release.countDown();
+      sourceHook.set(() -> {});
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void malformedMutationAcknowledgementsRetainDurableRepair() throws Exception {
+    var response = new AtomicReference<>("{}");
+    var upstream = java.net.http.HttpClient.newHttpClient();
+    String qurl = "http://" + qdrant.getHost() + ":" + qdrant.getMappedPort(6333);
+    fixture.createContext(
+        "/qproxy",
+        exchange -> {
+          String path = exchange.getRequestURI().toString().substring("/qproxy".length());
+          byte[] requestBody = exchange.getRequestBody().readAllBytes();
+          try {
+            var request =
+                java.net.http.HttpRequest.newBuilder(java.net.URI.create(qurl + path))
+                    .header("Content-Type", "application/json")
+                    .method(
+                        exchange.getRequestMethod(),
+                        java.net.http.HttpRequest.BodyPublishers.ofByteArray(requestBody))
+                    .build();
+            var original =
+                upstream.send(request, java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+            boolean mutation =
+                exchange.getRequestMethod().equals("PUT") && path.contains("/points?")
+                    || path.contains("/points/delete?");
+            byte[] body =
+                mutation
+                    ? response.get().getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    : original.body();
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(original.statusCode(), body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            exchange.close();
+          }
+        });
+    try {
+      var proxy =
+          new VectorIndex("http://127.0.0.1:" + fixture.getAddress().getPort() + "/qproxy", "");
+      var proxiedWorker = new IndexWorker(db, tx, source, proxy, embeddings, true);
+      var reconcile = new Reconciliation(db, tx, source, proxy, proxiedWorker, json, true);
+      UUID run = reconcile.start();
+      enqueue(run, p(1, false));
+      for (String bad :
+          List.of(
+              "",
+              "{}",
+              "{\"status\":\"error\",\"result\":{\"status\":\"completed\"}}",
+              "{\"status\":\"ok\",\"result\":{\"status\":\"acknowledged\",\"operation_id\":1}}",
+              "{\"status\":\"ok\",\"result\":{\"status\":\"completed\",\"operation_id\":\"bad\"}}",
+              "{\"status\":\"ok\",\"result\":{\"status\":\"completed\",\"operation_id\":-1}}",
+              "{\"status\":\"ok\",\"result\":{\"status\":\"completed\",\"operation_id\":18446744073709551616}}")) {
+        response.set(bad);
+        admin.update("UPDATE indexing.repairs SET retry_at=now()");
+        reconcile.repairOne();
+        assertThat(db.queryForObject("SELECT status FROM indexing.repairs", String.class))
+            .isEqualTo("pending");
+        assertThatThrownBy(() -> proxy.upsert(p(1, false), vector()))
+            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> proxy.deleteThrough(tenant, "product", id, 0, true))
+            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> proxy.deletePoint(json.valueToTree(UUID.randomUUID().toString())))
+            .isInstanceOf(RuntimeException.class);
+      }
+      for (String valid :
+          List.of(
+              "{\"status\":\"ok\",\"result\":{\"status\":\"completed\"}}",
+              "{\"status\":\"ok\",\"result\":{\"status\":\"completed\",\"operation_id\":null}}")) {
+        response.set(valid);
+        proxy.deletePoint(json.valueToTree(UUID.randomUUID().toString()));
+      }
+      admin.update("UPDATE indexing.repairs SET retry_at=now()");
+      reconcile.repairOne();
+      assertThat(db.queryForObject("SELECT status FROM indexing.repairs", String.class))
+          .isEqualTo("done");
+    } finally {
+      fixture.removeContext("/qproxy");
+    }
   }
 }

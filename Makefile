@@ -37,3 +37,7 @@ test-search:
 .PHONY: test-real-model
 test-real-model:
 	python3 scripts/test-real-model.py
+
+.PHONY: reconcile
+reconcile:
+	$(COMPOSE) --profile search run --rm --no-deps maintenance
