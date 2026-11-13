@@ -3,10 +3,11 @@
 Private portfolio project: a Spring commerce monolith with transactional outbox,
 followed by CDC-driven incremental AI and analytical projections.
 
-The foundation is merged and verified. Phase 1 implements identity, catalogue,
-customers, orders and outbox. Independent review and staged local tests have
-passed; integration of the three feature PRs is pending. CDC, vectors, analytics and the assistant are still pending. See the
-[approved plan](docs/plan.md) and [domain/API contract](docs/domain.md).
+The foundation and phase 1 identity, catalogue, customers, orders and transactional
+outbox are merged and verified. Phase 2 adds Kafka and Debezium CDC; local
+recovery validation and independent review passed before publication. Vectors, analytics and the assistant
+remain later phases. See the [approved plan](docs/plan.md),
+[domain/API contract](docs/domain.md) and [CDC operations](docs/cdc.md).
 
 ## Native Docker
 

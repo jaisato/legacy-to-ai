@@ -58,7 +58,7 @@ services:
       POSTGRES_DB: legacy
       POSTGRES_USER: legacy
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Run make bootstrap}
-    command: [postgres, -c, wal_level=logical]
+    command: [postgres, -c, wal_level=logical, -c, max_replication_slots=5, -c, max_wal_senders=5, -c, max_slot_wal_keep_size=2GB]
     volumes: [postgres-data:/var/lib/postgresql/data]
     mem_limit: 512m
     restart: unless-stopped
@@ -66,5 +66,117 @@ services:
       test: [CMD-SHELL, 'pg_isready -U legacy -d legacy']
       interval: 3s
       retries: 20
+  cdc-provision:
+    image: postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065
+    entrypoint: [sh, /cdc-provision.sh]
+    user: '10001:10001'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PGHOST: db
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Run make bootstrap}
+      CDC_PASSWORD: ${CDC_PASSWORD:?Run make bootstrap}
+    volumes: [./docker/cdc/provision.sh:/cdc-provision.sh:ro]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  kafka-data-init:
+    image: apache/kafka:4.1.1@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40
+    user: '0:0'
+    entrypoint: [chown, '1000:1000', /data]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    volumes: [kafka-data:/data]
+  kafka:
+    image: apache/kafka:4.1.1@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40
+    environment:
+      KAFKA_NODE_ID: '1'
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '1'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes: [kafka-data:/tmp/kraft-combined-logs]
+    depends_on:
+      kafka-data-init:
+        condition: service_completed_successfully
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, /opt/kafka/bin/kafka-topics.sh, --bootstrap-server, localhost:9092, --list]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+  kafka-init:
+    image: apache/kafka:4.1.1@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40
+    entrypoint: [bash, /topics.sh]
+    healthcheck:
+      disable: true
+    volumes: [./docker/cdc/topics.sh:/topics.sh:ro]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  connect:
+    image: quay.io/debezium/connect:3.3.1.Final@sha256:18ad5f606365b69133fec658d63b37483a54af171b4c9561e00e87c0303ea443
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: legacy-connect
+      CONFIG_STORAGE_TOPIC: legacy.connect.configs
+      OFFSET_STORAGE_TOPIC: legacy.connect.offsets
+      STATUS_STORAGE_TOPIC: legacy.connect.status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: '1'
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: '1'
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: '1'
+      OFFSET_FLUSH_INTERVAL_MS: '1000'
+      SHUTDOWN_TIMEOUT: '60000'
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CDC_PASSWORD: ${CDC_PASSWORD:?Run make bootstrap}
+      HEAP_OPTS: -Xms256m -Xmx768m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1536m
+    stop_grace_period: 90s
+    restart: unless-stopped
+    depends_on:
+      cdc-provision:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://localhost:8083/connector-plugins]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  connector-init:
+    profiles: [bootstrap]
+    image: quay.io/debezium/connect:3.3.1.Final@sha256:18ad5f606365b69133fec658d63b37483a54af171b4c9561e00e87c0303ea443
+    entrypoint: [bash, /register.sh]
+    healthcheck:
+      disable: true
+    volumes:
+      - ./docker/cdc/register.sh:/register.sh:ro
+      - ./docker/cdc/connector.json:/connector.json:ro
+    depends_on:
+      connect:
+        condition: service_healthy
 volumes:
+  kafka-data:
   postgres-data:

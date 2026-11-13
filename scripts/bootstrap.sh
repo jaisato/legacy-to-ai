@@ -10,7 +10,7 @@ if [[ ! -e .env.local ]]; then
   (set -o noclobber; printf 'LOCAL_PORT=18081\n' > .env.local)
 fi
 chmod 600 .env.local
-for key in DATABASE_PASSWORD MIGRATION_PASSWORD APP_DATABASE_PASSWORD; do
+for key in DATABASE_PASSWORD MIGRATION_PASSWORD APP_DATABASE_PASSWORD CDC_PASSWORD; do
   if ! grep -q "^${key}=" .env.local; then
     password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
     printf '%s=%s\n' "$key" "$password" >> .env.local
