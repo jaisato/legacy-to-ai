@@ -67,17 +67,125 @@ public class VectorIndex {
             p.version(),
             "model_revision",
             MODEL,
+            "content_hash",
+            Hashes.sha256(p.title() + "\n" + p.text()),
+            "template_revision",
+            "v1",
             "owner_id",
             p.ownerId() == null ? "public" : p.ownerId().toString());
-    client
-        .put()
-        .uri("/collections/" + COLLECTION + "/points?wait=true")
-        .body(
-            Map.of(
-                "points",
-                List.of(Map.of("id", pointId(p).toString(), "vector", vector, "payload", payload))))
-        .retrieve()
-        .toBodilessEntity();
+    completed(
+        client
+            .put()
+            .uri("/collections/" + COLLECTION + "/points?wait=true")
+            .body(
+                Map.of(
+                    "points",
+                    List.of(
+                        Map.of("id", pointId(p).toString(), "vector", vector, "payload", payload))))
+            .retrieve()
+            .body(JsonNode.class));
+  }
+
+  // Qdrant 1.20 API: https://api.qdrant.tech/api-reference/points/get-points
+  public JsonNode point(JsonNode id) {
+    initialize();
+    var response =
+        client
+            .post()
+            .uri("/collections/" + COLLECTION + "/points")
+            .body(Map.of("ids", List.of(id), "with_payload", true, "with_vector", true))
+            .retrieve()
+            .body(JsonNode.class);
+    if (response == null
+        || !response.path("result").isArray()
+        || response.path("result").size() > 1)
+      throw new IllegalStateException("Invalid point response");
+    var rows = response.path("result");
+    if (rows.isEmpty()) return null;
+    if (!rows.get(0).path("id").equals(id))
+      throw new IllegalStateException("Unexpected point identity");
+    return rows.get(0);
+  }
+
+  public boolean matches(Projection p, String hash) {
+    var point = point(new com.fasterxml.jackson.databind.node.TextNode(pointId(p).toString()));
+    if (point == null) return false;
+    var payload = point.path("payload");
+    var vector = point.path("vector");
+    return payload.path("tenant_id").asText().equals(p.tenantId().toString())
+        && payload.path("aggregate_type").asText().equals(p.type())
+        && payload.path("aggregate_id").asText().equals(p.id().toString())
+        && payload.path("aggregate_version").asLong() == p.version()
+        && payload.path("model_revision").asText().equals(MODEL)
+        && payload.path("template_revision").asText().equals("v1")
+        && payload.path("content_hash").asText().equals(hash)
+        && payload
+            .path("owner_id")
+            .asText()
+            .equals(p.ownerId() == null ? "public" : p.ownerId().toString())
+        && vector.isArray()
+        && vector.size() == 1024;
+  }
+
+  // Opaque next_page_offset, not arithmetic: UUID and unsigned integer point IDs are supported.
+  // https://api.qdrant.tech/api-reference/points/scroll-points
+  public JsonNode scroll(JsonNode offset) {
+    initialize();
+    Map<String, Object> request = new HashMap<>();
+    request.put("limit", 100);
+    request.put("with_payload", false);
+    request.put("with_vector", false);
+    if (offset != null) request.put("offset", offset);
+    var response =
+        client
+            .post()
+            .uri("/collections/" + COLLECTION + "/points/scroll")
+            .body(request)
+            .retrieve()
+            .body(JsonNode.class);
+    if (response == null || !response.path("result").isObject())
+      throw new IllegalStateException("Invalid scroll response");
+    var result = response.path("result");
+    if (!result.path("points").isArray()
+        || result.path("points").size() > 100
+        || !result.has("next_page_offset")) throw new IllegalStateException("Invalid scroll page");
+    for (var point : result.path("points"))
+      if (!validPointId(point.path("id"))) throw new IllegalStateException("Invalid point ID");
+    var next = result.path("next_page_offset");
+    if (!next.isNull() && (!validPointId(next) || next.equals(offset)))
+      throw new IllegalStateException("Invalid next offset");
+    return result;
+  }
+
+  private static boolean validPointId(JsonNode id) {
+    return id.isTextual() || id.isIntegralNumber();
+  }
+
+  public void deletePoint(JsonNode id) {
+    initialize();
+    completed(
+        client
+            .post()
+            .uri("/collections/" + COLLECTION + "/points/delete?wait=true")
+            .body(Map.of("points", List.of(id)))
+            .retrieve()
+            .body(JsonNode.class));
+  }
+
+  // Pinned v1.20.0 OpenAPI UpdateResult: status required; operation_id optional/nullable uint64.
+  // https://github.com/qdrant/qdrant/blob/v1.20.0/docs/redoc/master/openapi.json
+  private static void completed(JsonNode response) {
+    if (response == null
+        || !response.path("status").asText().equals("ok")
+        || !response.path("result").path("status").asText().equals("completed"))
+      throw new IllegalStateException("Qdrant mutation completion not confirmed");
+    var operation = response.path("result").path("operation_id");
+    if (!operation.isMissingNode()
+        && !operation.isNull()
+        && (!operation.isIntegralNumber()
+            || operation.bigIntegerValue().signum() < 0
+            || operation.bigIntegerValue().bitLength() > 64))
+      throw new IllegalStateException("Invalid Qdrant operation identifier");
   }
 
   public static UUID pointId(Projection p) {
@@ -96,12 +204,13 @@ public class VectorIndex {
     must.add(
         Map.of(
             "key", "aggregate_version", "range", Map.of(includeVersion ? "lte" : "lt", version)));
-    client
-        .post()
-        .uri("/collections/" + COLLECTION + "/points/delete?wait=true")
-        .body(Map.of("filter", Map.of("must", must)))
-        .retrieve()
-        .toBodilessEntity();
+    completed(
+        client
+            .post()
+            .uri("/collections/" + COLLECTION + "/points/delete?wait=true")
+            .body(Map.of("filter", Map.of("must", must)))
+            .retrieve()
+            .body(JsonNode.class));
   }
 
   public List<Candidate> search(UUID tenant, float[] vector, int limit) {

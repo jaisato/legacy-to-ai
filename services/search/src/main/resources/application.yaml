@@ -33,6 +33,7 @@ management:
       exposure:
         include: health
 index:
+  admin-token: ${INDEX_ADMIN_TOKEN:}
   service-token: ${INDEX_SERVICE_TOKEN:}
   source-url: ${SOURCE_BASE_URL:http://app:8080}
   qdrant-url: ${QDRANT_BASE_URL:http://qdrant:6333}

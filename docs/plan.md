@@ -29,8 +29,8 @@ REST /api/v1 for customers/products/orders/search/assistant. Writes require idem
 | 0 Foundation | Structure/contracts; Docker/CI | real PostgreSQL tests, isolated clean clone and GitHub CI passed; PR #1 merged | complete |
 | 1 Monolith | Identity/permissions; catalog/customers; orders/outbox | 35 real PostgreSQL tests and independent review passed; PRs #2–#4 merged | complete |
 | 2 CDC | Debezium/Kafka; contracts/recovery | create/update/delete ordering and restart recovery | 39 real PostgreSQL/Kafka/Connect tests and independent review passed; PRs #5–#6 merged |
-| 3 Incremental index | Embeddings/Qdrant; idempotency/deletion | real model search; duplicates/stale/restart convergence | implemented; final independent review/verification and publication pending (see phase3-handoff.md) |
-| 4 Reconciliation | Inventory/repair; backfill/reindex | missing/stale/extra correction under concurrent writes | pending |
+| 3 Incremental index | Embeddings/Qdrant; idempotency/deletion | real model search; duplicates/stale/restart convergence | complete; PRs #7–#8 merged with independent review and CI, real BGE smoke passed |
+| 4 Reconciliation | Inventory/repair; backfill/reindex | missing/stale/extra correction under concurrent writes | in progress: inventory/repair independently verified; publication in progress; backfill/replay/rebuild pending |
 | 5 Analytics | Go consumer; Iceberg publisher | queryable facts, replay/uncertain commit recovery | pending |
 | 6 AI experience | Search/assistant; MCP/UI | authorized cited answers, abstention, read-only tools | pending |
 | 7 Operations | OTel/dashboards; alerts/runbooks | end-to-end traces, freshness, errors/resources/cost | pending |

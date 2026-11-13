@@ -125,3 +125,16 @@ strategy. Generation models are not part of phase 3.
 Production configuration is groundwork, not a deployed service. Planned destination:
 Hetzner plus Cloudflare at `legacy-ai.jasato.com`. Remote access and deployment
 credentials have not been supplied. No infrastructure has been purchased.
+
+
+### Durable reconciliation (phase 4, first feature)
+
+Run `make bootstrap` to add the separate maintenance credential to an existing local installation; existing secret values are preserved. Rebuild with `make local-up`, then run `make reconcile`. To inspect/resume a known run: `bash scripts/local.sh run --rm --no-deps maintenance --run-id UUID --wait-seconds 600`. The CLI reports metadata and exits nonzero on timeout, expiry, or capacity failure; durable work continues independently of the CLI. The maintenance service is an explicit one-off profile and is not started by ordinary local startup.
+
+Source inventory is immutable metadata (including soft-deleted products/customers), bounded to 100,000 aggregates, with ordinal pages and 24-hour expiry. Each page's admitted repair work and cursor commit together. Customers remain non-PII no-index entries. Normal indexing and repair lock the same aggregate state; exact physical point cleanup also fences other writers. Expected points are checked physically, including content hash/template/model metadata. Source 404 alone means absence; malformed/empty successes and dependency errors preserve pending work.
+
+`complete` means the admitted inventory and physical scan were processed, not a global source/Kafka consistency watermark. A moving physical scan can miss a late remote write; repeat reconciliation after writes settle. Future-version points are preserved and counted as `future_preserved`. Dimension and metadata checks do not prove semantic vector integrity: finite, same-dimensional vector corruption with unchanged metadata requires re-embedding (future rebuild feature). Alias switching, independent retention-gap backfill and quarantine replay are still pending.
+
+Storage is explicitly bounded: 16 active source snapshots, 10,000 retained source run IDs; 10,000 index runs, 200,000 repair jobs per run and 1,000,000 total jobs. Capacity failures are explicit, never successful empty scans. Expired source rows are cleared on a later snapshot creation while expired IDs remain to prevent accidental resnapshot/cursor reuse. Operators must preserve/export metadata audit evidence, then use the migration/owner credential during a stopped-search maintenance window to archive old terminal index runs and their completed repair jobs (retain at least 30 days). Runtime roles cannot delete index audit/history. Do not purge source run IDs: the 10,000-ID limit deliberately requires an explicit retention/epoch design before further operation. No automatic evidence loss is hidden behind capacity cleanup.
+
+A narrow warm-model smoke is `python3 scripts/test-real-repair.py`: it creates its own synthetic product, verifies authorized search, removes only that product's exact physical point, runs the maintenance CLI and proves the current authorized hit returns, then deletes its own product. This is functional evidence, not a freshness SLA.
