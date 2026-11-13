@@ -7,13 +7,13 @@ ensure_topic() {
  timeout 30 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic "$topic" --partitions "$partitions" --replication-factor 1 --config "cleanup.policy=$policy" "$@"
  local description settings
  description=$(timeout 30 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$topic")
- printf '%s' "$description" | grep -Eq "PartitionCount:[[:space:]]*$partitions([[:space:]]|$)"
- printf '%s' "$description" | grep -Eq 'ReplicationFactor:[[:space:]]*1([[:space:]]|$)'
+ printf '%s' "$description" | grep -E "PartitionCount:[[:space:]]*$partitions([[:space:]]|$)" >/dev/null
+ printf '%s' "$description" | grep -E 'ReplicationFactor:[[:space:]]*1([[:space:]]|$)' >/dev/null
  settings=$(timeout 30 /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --entity-type topics --entity-name "$topic" --describe --all)
- printf '%s' "$settings" | grep -Eq "^[[:space:]]*cleanup.policy=$policy([[:space:]]|$)"
+ printf '%s' "$settings" | grep -E "^[[:space:]]*cleanup.policy=$policy([[:space:]]|$)" >/dev/null
  if [[ $policy == delete ]]; then
-  printf '%s' "$settings" | grep -Eq '^[[:space:]]*retention.ms=604800000([[:space:]]|$)'
-  printf '%s' "$settings" | grep -Eq '^[[:space:]]*retention.bytes=1073741824([[:space:]]|$)'
+  printf '%s' "$settings" | grep -E '^[[:space:]]*retention.ms=604800000([[:space:]]|$)' >/dev/null
+  printf '%s' "$settings" | grep -E '^[[:space:]]*retention.bytes=1073741824([[:space:]]|$)' >/dev/null
  fi
 }
 for name in configs offsets status; do

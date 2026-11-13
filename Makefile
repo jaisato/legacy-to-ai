@@ -3,13 +3,15 @@ COMPOSE = bash scripts/local.sh
 .PHONY: bootstrap local-up local-check local-down test
 bootstrap:
 	bash scripts/bootstrap.sh
-local-up: bootstrap
+local-core-up: bootstrap
 	$(COMPOSE) up --build --wait --wait-timeout 300
 	$(COMPOSE) run --rm --no-deps connector-init
+local-up: local-core-up
+	$(COMPOSE) --profile search up --build --wait --wait-timeout 1800
 local-check:
 	bash scripts/local-check.sh
 local-down:
-	$(COMPOSE) down
+	$(COMPOSE) --profile search down
 test:
 	bash scripts/test.sh
 .PHONY: seed format
@@ -27,3 +29,11 @@ test-cdc:
 	bash scripts/test.sh clean verify -Dcdc.tests=true
 cdc-check:
 	$(COMPOSE) run --rm --no-deps connector-init check
+
+.PHONY: local-core-up test-search
+test-search:
+	bash scripts/test-search.sh
+
+.PHONY: test-real-model
+test-real-model:
+	python3 scripts/test-real-model.py

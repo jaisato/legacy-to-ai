@@ -8,3 +8,10 @@ services:
   migrate:
     image: ${APP_IMAGE:?Set an immutable GHCR image digest}
     pull_policy: always
+
+  search:
+    image: ${SEARCH_IMAGE:?Set an immutable GHCR search image digest}
+    pull_policy: always
+  index-migrate:
+    image: ${SEARCH_IMAGE:?Set an immutable GHCR search image digest}
+    pull_policy: always

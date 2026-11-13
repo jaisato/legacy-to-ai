@@ -1,0 +1,19 @@
+name: Real embedding verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Start complete CPU stack with reviewed BGE-M3
+        run: make local-up
+      - name: Seed synthetic identities and documents
+        run: make seed
+      - name: Verify actual model search, permissions and freshness
+        run: make test-real-model
+      - if: always()
+        run: make local-down

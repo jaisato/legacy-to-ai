@@ -1,0 +1,10 @@
+# Optional local NVIDIA acceleration; no changes to other Ollama services.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

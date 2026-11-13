@@ -1,0 +1,14 @@
+spring:
+  main:
+    web-application-type: none
+  flyway:
+    enabled: true
+    default-schema: indexing
+index:
+  enabled: false
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: db
