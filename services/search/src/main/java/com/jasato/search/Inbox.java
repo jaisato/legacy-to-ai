@@ -32,15 +32,12 @@ public class Inbox {
     String hash = Hashes.sha256(record.value());
     tx.executeWithoutResult(
         status -> {
-          var existing =
-              db.queryForList(
-                  "SELECT event_hash FROM indexing.inbox WHERE event_id=?",
-                  String.class,
-                  event.eventId());
-          if (!existing.isEmpty()) {
-            if (!existing.getFirst().equals(hash)) quarantine(record, "event_id_collision");
+          var admission = EventAdmission.reserve(db, event, hash);
+          if (admission == EventAdmission.Result.COLLISION) {
+            quarantine(record, "event_id_collision");
             return;
           }
+          if (admission == EventAdmission.Result.SAME) return;
           int inserted =
               db.update(
                   "INSERT INTO indexing.inbox(event_id,event_hash,topic,partition_id,offset_id,tenant_id,aggregate_type,aggregate_id,aggregate_version,occurred_at,status) VALUES(?,?,?,?,?,?,?,?,?,?,'pending') ON CONFLICT DO NOTHING",
@@ -54,13 +51,11 @@ public class Inbox {
                   event.id(),
                   event.version(),
                   Timestamp.from(event.occurredAt()));
-          if (inserted == 0) return;
-          db.update(
-              "INSERT INTO indexing.state(tenant_id,aggregate_type,aggregate_id,desired_version) VALUES(?,?,?,?) ON CONFLICT(tenant_id,aggregate_type,aggregate_id) DO UPDATE SET desired_version=greatest(indexing.state.desired_version,excluded.desired_version), status=CASE WHEN excluded.desired_version>indexing.state.applied_version THEN 'pending' ELSE indexing.state.status END, attempts=CASE WHEN excluded.desired_version>indexing.state.desired_version THEN 0 ELSE indexing.state.attempts END,retry_at=CASE WHEN excluded.desired_version>indexing.state.desired_version THEN now() ELSE indexing.state.retry_at END",
-              event.tenantId(),
-              event.type(),
-              event.id(),
-              event.version());
+          if (inserted == 0) {
+            status.setRollbackOnly();
+            return;
+          } // A historical quarantined offset requires explicit replay.
+          EventAdmission.desire(db, event);
           db.update(
               "UPDATE indexing.inbox SET status='done' WHERE event_id=? AND aggregate_version <= (SELECT applied_version FROM indexing.state WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?)",
               event.eventId(),

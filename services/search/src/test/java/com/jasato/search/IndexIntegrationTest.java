@@ -112,7 +112,7 @@ class IndexIntegrationTest {
   @BeforeEach
   void setup() {
     admin.execute(
-        "TRUNCATE indexing.inbox,indexing.state,indexing.repairs,indexing.reconcile_runs");
+        "TRUNCATE indexing.event_admissions,indexing.recovery_jobs,indexing.inbox,indexing.state,indexing.repairs,indexing.reconcile_runs");
     String qurl = "http://" + qdrant.getHost() + ":" + qdrant.getMappedPort(6333);
     qhttp = IndexConfig.http(5).baseUrl(qurl).build();
     qhttp.delete().uri("/collections/" + VectorIndex.COLLECTION).retrieve().toBodilessEntity();
@@ -973,5 +973,227 @@ class IndexIntegrationTest {
     } finally {
       fixture.removeContext("/qproxy");
     }
+  }
+
+  RecoveryJobs recovery(Reconciliation reconcile) {
+    return new RecoveryJobs(db, tx, reconcile, new RetainedNotification("127.0.0.1:1"), json, true);
+  }
+
+  void recoveryDue() {
+    admin.update("UPDATE indexing.recovery_jobs SET retry_at=now()");
+  }
+
+  void inventoryFixture() {
+    fixture.createContext(
+        "/internal/v1/inventory",
+        exchange -> {
+          UUID run =
+              UUID.fromString(
+                  exchange.getRequestURI().getPath().substring("/internal/v1/inventory/".length()));
+          Map<String, Object> response = Map.of();
+          if (exchange.getRequestMethod().equals("GET")) {
+            long after = Long.parseLong(exchange.getRequestURI().getQuery().split("[=&]")[1]);
+            var items =
+                after < 2
+                    ? List.of(
+                        Map.of(
+                            "position",
+                            after + 1,
+                            "tenant_id",
+                            tenant,
+                            "aggregate_type",
+                            after == 0 ? "product" : "customer",
+                            "aggregate_id",
+                            id,
+                            "aggregate_version",
+                            1))
+                    : List.of();
+            response = Map.of("run_id", run, "item_count", 2, "items", items);
+          }
+          byte[] body = json.writeValueAsBytes(response);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+  }
+
+  void finishBackfill(RecoveryJobs jobs, Reconciliation reconcile, UUID request) {
+    for (int i = 0; i < 30 && !jobs.status(request).get("status").equals("complete"); i++) {
+      recoveryDue();
+      jobs.processOne();
+      reconcile.advance();
+      while (reconcile.repairOne()) {}
+    }
+    assertThat(jobs.status(request))
+        .containsEntry("status", "complete")
+        .containsEntry("outcome", "backfill_complete");
+  }
+
+  @Test
+  void forceBackfillRepairsIntactMetadataWrongVectorAndEmptyQdrantWithoutKafka() {
+    inventoryFixture();
+    try {
+      float[] wrong = new float[1024];
+      wrong[1] = 1;
+      vectors.upsert(p(1, false), wrong);
+      assertThat(vectors.matches(p(1, false), Hashes.sha256("Synthetic monitor\nUSB C display")))
+          .isTrue();
+      var reconcile = reconciliation();
+      var jobs = recovery(reconcile);
+      UUID request = UUID.randomUUID();
+      var spec = new RecoveryJobs.Request("backfill", null, null, null, null);
+      jobs.submit(request, spec);
+      jobs.submit(request, spec);
+      jobs.processOne();
+      reconcile.advance();
+      assertThat(db.queryForObject("SELECT force_embeddings FROM indexing.repairs", Boolean.class))
+          .isTrue();
+      var restarted = recovery(reconciliation());
+      finishBackfill(restarted, reconciliation(), request);
+      assertThat(embeddingCalls.get()).isEqualTo(1);
+      assertThat(
+              vectors
+                  .point(json.valueToTree(VectorIndex.pointId(p(1, false)).toString()))
+                  .path("vector")
+                  .get(0)
+                  .asDouble())
+          .isEqualTo(1);
+      vectors.deletePoint(json.valueToTree(VectorIndex.pointId(p(1, false)).toString()));
+      request = UUID.randomUUID();
+      jobs.submit(request, spec);
+      finishBackfill(jobs, reconcile, request);
+      assertThat(vectors.search(tenant, vector(), 10)).hasSize(1);
+      assertThat(embeddingCalls.get()).isEqualTo(2);
+      assertThat(db.queryForObject("SELECT count(*) FROM indexing.inbox", Integer.class)).isZero();
+    } finally {
+      fixture.removeContext("/internal/v1/inventory");
+    }
+  }
+
+  @Test
+  void backfillSnapshotDoesNotRegressNewerDeleteOrTombstoneHistory() throws Exception {
+    inventoryFixture();
+    try {
+      var reconcile = reconciliation();
+      var jobs = recovery(reconcile);
+      UUID request = UUID.randomUUID();
+      jobs.submit(request, new RecoveryJobs.Request("backfill", null, null, null, null));
+      jobs.processOne();
+      reconcile.advance();
+      projection.set(p(2, true));
+      inbox.receive(event("product", 2));
+      worker.processOne();
+      vectors.upsert(p(1, false), vector());
+      finishBackfill(jobs, reconcile, request);
+      assertThat(
+              db.queryForMap(
+                  "SELECT * FROM indexing.state WHERE tenant_id=? AND aggregate_type='product' AND aggregate_id=?",
+                  tenant,
+                  id))
+          .containsEntry("applied_version", 2L)
+          .containsEntry("desired_version", 2L)
+          .containsEntry("deleted", true);
+      assertThat(vectors.search(tenant, vector(), 10)).isEmpty();
+    } finally {
+      fixture.removeContext("/internal/v1/inventory");
+    }
+  }
+
+  @Test
+  void projectionRetryDistinguishesAdmissionStillInvalidAndCurrentDelete() throws Exception {
+    inbox.receive(event("product", 2));
+    for (int i = 0; i < 5; i++) {
+      due();
+      worker.processOne();
+    }
+    assertThat(state().get("status")).isEqualTo("quarantined");
+    var jobs = recovery(reconciliation());
+    UUID request = UUID.randomUUID();
+    var spec = new RecoveryJobs.Request("projection", tenant, "product", id, null);
+    jobs.submit(request, spec);
+    jobs.processOne();
+    assertThat(jobs.status(request).get("status")).isEqualTo("admitted");
+    jobs.processOne();
+    for (int i = 0; i < 5; i++) {
+      due();
+      worker.processOne();
+    }
+    recoveryDue();
+    jobs.processOne();
+    assertThat(jobs.status(request).get("outcome")).isEqualTo("projection_quarantined_again");
+    request = UUID.randomUUID();
+    projection.set(p(3, true));
+    jobs.submit(request, spec);
+    jobs.processOne();
+    worker.processOne();
+    jobs.processOne();
+    assertThat(jobs.status(request).get("status")).isEqualTo("complete");
+    assertThat(state()).containsEntry("applied_version", 3L).containsEntry("deleted", true);
+    request = UUID.randomUUID();
+    jobs.submit(request, spec);
+    jobs.processOne();
+    assertThat(jobs.status(request).get("outcome")).isEqualTo("already_current");
+    request = UUID.randomUUID();
+    jobs.submit(
+        request,
+        new RecoveryJobs.Request("projection", tenant, "product", UUID.randomUUID(), null));
+    jobs.processOne();
+    assertThat(jobs.status(request).get("outcome")).isEqualTo("projection_not_found");
+    request = UUID.randomUUID();
+    jobs.submit(
+        request, new RecoveryJobs.Request("notification", null, null, null, UUID.randomUUID()));
+    jobs.processOne();
+    assertThat(jobs.status(request).get("outcome")).isEqualTo("quarantine_not_found");
+  }
+
+  @Test
+  void recoveryBoundsIdempotenceAndNestedConflictOutcomesPersist() {
+    var reconcile = reconciliation();
+    var jobs = recovery(reconcile);
+    var backfill = new RecoveryJobs.Request("backfill", null, null, null, null);
+    UUID ordinary = reconcile.start();
+    jobs.submit(ordinary, backfill);
+    jobs.processOne();
+    assertThat(jobs.status(ordinary))
+        .containsEntry("status", "failed")
+        .containsEntry("outcome", "request_conflict");
+    UUID waiting = UUID.randomUUID();
+    jobs.submit(waiting, backfill);
+    jobs.processOne();
+    assertThat(jobs.status(waiting).get("outcome")).isEqualTo("waiting_for_inventory");
+    assertThatThrownBy(
+            () ->
+                jobs.submit(
+                    waiting,
+                    new RecoveryJobs.Request("notification", null, null, null, UUID.randomUUID())))
+        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    admin.update("UPDATE indexing.reconcile_runs SET phase='complete'");
+    recoveryDue();
+    jobs.processOne();
+    assertThat(jobs.status(waiting).get("status")).isEqualTo("admitted");
+    assertThat(reconcile.startBackfill(waiting)).isEqualTo("started");
+    admin.update("UPDATE indexing.reconcile_runs SET phase='expired' WHERE id=?", waiting);
+    jobs.processOne();
+    assertThat(jobs.status(waiting))
+        .containsEntry("status", "failed")
+        .containsEntry("outcome", "expired");
+    admin.update(
+        "INSERT INTO indexing.reconcile_runs(id,phase) SELECT gen_random_uuid(),'complete' FROM generate_series(1,9998)");
+    UUID capped = UUID.randomUUID();
+    jobs.submit(capped, backfill);
+    jobs.processOne();
+    assertThat(jobs.status(capped))
+        .containsEntry("status", "failed")
+        .containsEntry("outcome", "capacity_exceeded");
+    admin.update(
+        "INSERT INTO indexing.recovery_jobs(id,request_hash,kind,status) SELECT gen_random_uuid(),repeat('0',64),'backfill','complete' FROM generate_series(1,9997)");
+    assertThatThrownBy(() -> jobs.submit(UUID.randomUUID(), backfill))
+        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    assertThatThrownBy(() -> jobs.status(UUID.randomUUID()))
+        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    assertThat(jobs.processOne()).isFalse();
+    new RecoveryJobs(db, tx, reconcile, new RetainedNotification("127.0.0.1:1"), json, false)
+        .scheduled();
   }
 }
