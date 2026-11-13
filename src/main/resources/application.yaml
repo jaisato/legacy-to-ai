@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: legacy-to-ai
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/legacy}
+    username: ${DATABASE_USER:legacy}
+    password: ${DATABASE_PASSWORD}
+  flyway:
+    enabled: true
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+server:
+  error:
+    include-message: never
