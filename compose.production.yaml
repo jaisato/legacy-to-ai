@@ -1,6 +1,10 @@
-# Publish via a private reverse proxy/Cloudflare Tunnel in phase 9.
-# No host ports. APP_IMAGE must be an immutable deployed digest.
+# Phase 9 adds validated immutable deployment manifests and private ingress.
 services:
   app:
+    image: ${APP_IMAGE:?Set an immutable GHCR image digest}
+    pull_policy: always
+    environment:
+      SESSION_COOKIE_SECURE: 'true'
+  migrate:
     image: ${APP_IMAGE:?Set an immutable GHCR image digest}
     pull_policy: always

@@ -1,27 +1,57 @@
 name: legacy-to-ai
+x-application: &application
+  build: .
+  image: ${APP_IMAGE:-legacy-to-ai:local}
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 768m
 services:
   app:
-    build: .
-    image: ${APP_IMAGE:-legacy-to-ai:local}
+    <<: *application
     environment:
       DATABASE_URL: jdbc:postgresql://db:5432/legacy
-      DATABASE_USER: legacy
-      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Run make bootstrap}
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    mem_limit: 768m
+      DATABASE_USER: legacy_app
+      DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:?Run make bootstrap}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
     restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: [CMD, curl, --fail, --silent, http://localhost:8080/actuator/health/readiness]
       interval: 5s
       timeout: 3s
       start_period: 30s
       retries: 30
+  migrate:
+    <<: *application
+    environment:
+      SPRING_PROFILES_ACTIVE: migrate
+      DATABASE_URL: jdbc:postgresql://db:5432/legacy
+      DATABASE_USER: legacy_migrator
+      DATABASE_PASSWORD: ${MIGRATION_PASSWORD:?Run make bootstrap}
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+  provision:
+    image: postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065
+    entrypoint: [sh, /provision.sh]
+    user: '10001:10001'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PGHOST: db
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Run make bootstrap}
+      MIGRATION_PASSWORD: ${MIGRATION_PASSWORD:?Run make bootstrap}
+      APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:?Run make bootstrap}
+    volumes: [./docker/postgres/provision.sh:/provision.sh:ro]
+    depends_on:
+      db:
+        condition: service_healthy
   db:
     image: postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065
     environment:
