@@ -35,10 +35,9 @@ secret is generated in ignored mode-0600 `.env.local` and resolved inside Connec
 
 `make cdc-check` checks connector/task status without updating configuration.
 `make local-check` runs the commerce HTTP smoke and checks CDC status afterwards.
-The separately reviewed contracts/recovery feature adds `make test-cdc`,
-executable schema checks and a dedicated CI job. This infrastructure increment
-runs the existing commerce suite and Docker/connector smoke; it does not yet
-include the CDC recovery test in CI.
+`make test-cdc` runs the full suite including real PostgreSQL/Kafka/Connect and
+HTTP mutations. Routine `make test` checks schema compatibility but skips the
+explicit CDC integration scenario. CI runs both profiles.
 
 The application readiness endpoint proves its source database, not downstream
 freshness. A healthy Connect HTTP process alone does not prove a healthy task;
