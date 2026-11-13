@@ -1,0 +1,7 @@
+target/
+.env*
+!.env.example
+.local/
+data/
+*.log
+.idea/

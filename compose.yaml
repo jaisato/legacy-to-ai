@@ -1,0 +1,40 @@
+name: legacy-to-ai
+services:
+  app:
+    build: .
+    image: ${APP_IMAGE:-legacy-to-ai:local}
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/legacy
+      DATABASE_USER: legacy
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Run make bootstrap}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://localhost:8080/actuator/health/readiness]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+  db:
+    image: postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065
+    environment:
+      POSTGRES_DB: legacy
+      POSTGRES_USER: legacy
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Run make bootstrap}
+    command: [postgres, -c, wal_level=logical]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U legacy -d legacy']
+      interval: 3s
+      retries: 20
+volumes:
+  postgres-data:
