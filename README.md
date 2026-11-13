@@ -2,7 +2,7 @@
 
 Private portfolio project: incremental AI over a Spring commerce monolith using transactional outbox and CDC.
 
-**Current implementation: foundation and identity/database isolation.** Browser sessions use BCrypt login and CSRF; API authentication uses hashed opaque Bearer tokens. Migration and runtime database roles are separate. Customer/product/order operations, CDC, AI, analytics and remote deployment are not implemented yet. See [approved plan](docs/plan.md).
+**Current implementation: identity, customer/product catalogue and transactional outbox.** Browser sessions use BCrypt login and CSRF; API authentication uses hashed opaque Bearer tokens. Migration and runtime database roles are separate. Customer and product APIs now support optimistic versions, scoped idempotency and atomic outbox notifications. Orders, CDC, AI, analytics and remote deployment are not implemented yet. See [approved plan](docs/plan.md).
 
 Requires native Docker Engine + Compose, Bash and Make. Java/Maven/Go are not required on the host.
 
