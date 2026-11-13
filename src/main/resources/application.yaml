@@ -31,3 +31,6 @@ server:
         http-only: true
         same-site: lax
         secure: ${SESSION_COOKIE_SECURE:false}
+index:
+  service-token: ${INDEX_SERVICE_TOKEN:}
+  search-base-url: ${SEARCH_BASE_URL:http://search:8081}
