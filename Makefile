@@ -41,3 +41,7 @@ test-real-model:
 .PHONY: reconcile
 reconcile:
 	$(COMPOSE) --profile search run --rm --no-deps maintenance
+
+.PHONY: backfill
+backfill:
+	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /recover.py backfill

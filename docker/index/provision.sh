@@ -21,6 +21,8 @@ GRANT USAGE ON SCHEMA indexing TO index_app;
 REVOKE DELETE ON ALL TABLES IN SCHEMA indexing FROM index_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE index_migrator IN SCHEMA indexing REVOKE ALL ON TABLES FROM index_app;
 SELECT format('GRANT SELECT, INSERT, UPDATE ON TABLE %s TO index_app', name)
-  FROM (VALUES ('indexing.inbox'), ('indexing.state'), ('indexing.reconcile_runs'), ('indexing.repairs')) AS required(name)
+  FROM (VALUES ('indexing.inbox'), ('indexing.state'), ('indexing.reconcile_runs'), ('indexing.repairs'), ('indexing.recovery_jobs')) AS required(name)
   WHERE to_regclass(name) IS NOT NULL \gexec
+SELECT 'REVOKE UPDATE ON indexing.event_admissions FROM index_app' WHERE to_regclass('indexing.event_admissions') IS NOT NULL \gexec
+SELECT 'GRANT SELECT, INSERT ON indexing.event_admissions TO index_app' WHERE to_regclass('indexing.event_admissions') IS NOT NULL \gexec
 SQL

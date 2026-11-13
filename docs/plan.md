@@ -30,7 +30,7 @@ REST /api/v1 for customers/products/orders/search/assistant. Writes require idem
 | 1 Monolith | Identity/permissions; catalog/customers; orders/outbox | 35 real PostgreSQL tests and independent review passed; PRs #2–#4 merged | complete |
 | 2 CDC | Debezium/Kafka; contracts/recovery | create/update/delete ordering and restart recovery | 39 real PostgreSQL/Kafka/Connect tests and independent review passed; PRs #5–#6 merged |
 | 3 Incremental index | Embeddings/Qdrant; idempotency/deletion | real model search; duplicates/stale/restart convergence | complete; PRs #7–#8 merged with independent review and CI, real BGE smoke passed |
-| 4 Reconciliation | Inventory/repair; backfill/reindex | missing/stale/extra correction under concurrent writes | in progress: inventory/repair independently verified; publication in progress; backfill/replay/rebuild pending |
+| 4 Reconciliation | Inventory/repair; backfill/reindex | missing/stale/extra correction under concurrent writes | in progress: inventory/repair merged in PR #9; backfill/replay independently reviewed and functionally verified (42 tests, 91.92% branches, actual BGE recovery); publication in progress; resident-model latency issue remains open for phases 7/8; versioned rebuild pending |
 | 5 Analytics | Go consumer; Iceberg publisher | queryable facts, replay/uncertain commit recovery | pending |
 | 6 AI experience | Search/assistant; MCP/UI | authorized cited answers, abstention, read-only tools | pending |
 | 7 Operations | OTel/dashboards; alerts/runbooks | end-to-end traces, freshness, errors/resources/cost | pending |
@@ -72,3 +72,6 @@ Encrypt backups, keep key custody separate and store a copy outside the VPS. Inc
 Remote inputs required: VPS address and SSH access; scoped Hetzner/Cloudflare credentials if provisioning is needed; GHCR read access; model endpoint/key; backup destination; spending limit. Do not purchase resources without a defined budget. Prepared remote configuration does not mean a remote deployment exists.
 
 Closure requires verified local and remote installations, quality/load/chaos reports, a restoration drill, a demo video showing updates/failure/recovery/deletion, and a README describing measured results and limitations. Each phase remains pending until its evidence exists.
+
+
+Phase 7/8 performance follow-up from phase 4 backfill verification: an initial search returned 503 before any vector corruption when Ollama embedding took 5.2747 seconds against the unchanged five-second source upstream timeout; Qdrant returned 200. A repeat query took 1.255 seconds and the real-model backfill helper then passed. The pinned BGE model was resident with infinite keep-alive; cold-model/CPU causes are unproven. Instrument and reproduce slow resident-model embeddings (also observed at 13.808 and 5.683 seconds), establish the cause and verify corrections under the agreed load targets. Functional feature verification does not satisfy broader performance acceptance. See [the qualified verification record](phase4-backfill-replay-handoff.md#independent-verification-and-publication-qualification).

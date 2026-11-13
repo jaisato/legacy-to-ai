@@ -58,6 +58,28 @@ public class Reconciliation {
         });
   }
 
+  public String startBackfill(UUID id) {
+    return tx.execute(
+        s -> {
+          db.execute("SELECT pg_advisory_xact_lock(7410293)");
+          var existing =
+              db.queryForList(
+                  "SELECT force_embeddings FROM indexing.reconcile_runs WHERE id=?", id);
+          if (!existing.isEmpty())
+            return Boolean.TRUE.equals(existing.getFirst().get("force_embeddings"))
+                ? "started"
+                : "request_conflict";
+          if (db.queryForObject(
+                  "SELECT count(*) FROM indexing.reconcile_runs WHERE phase IN ('inventory','physical','draining')",
+                  Integer.class)
+              > 0) return "waiting_for_inventory";
+          if (db.queryForObject("SELECT count(*) FROM indexing.reconcile_runs", Integer.class)
+              >= 10000) return "capacity_exceeded";
+          db.update("INSERT INTO indexing.reconcile_runs(id,force_embeddings) VALUES(?,true)", id);
+          return "started";
+        });
+  }
+
   public Map<String, Object> status(UUID id) {
     var rows = db.queryForList("SELECT * FROM indexing.reconcile_runs WHERE id=?", id);
     if (rows.isEmpty())
@@ -130,13 +152,14 @@ public class Reconciliation {
                             .contains(item.path("aggregate_type").asText()))
                       throw new IllegalStateException("Invalid inventory entry");
                     db.update(
-                        "INSERT INTO indexing.repairs(id,run_id,tenant_id,aggregate_type,aggregate_id,source_version) VALUES(?,?,?,?,?,?)",
+                        "INSERT INTO indexing.repairs(id,run_id,tenant_id,aggregate_type,aggregate_id,source_version,force_embeddings) VALUES(?,?,?,?,?,?,?)",
                         UUID.randomUUID(),
                         id,
                         UUID.fromString(item.path("tenant_id").asText()),
                         item.path("aggregate_type").asText(),
                         UUID.fromString(item.path("aggregate_id").asText()),
-                        item.path("aggregate_version").asLong());
+                        item.path("aggregate_version").asLong(),
+                        run.get("force_embeddings"));
                     cursor = next;
                   }
                   db.update(
@@ -204,7 +227,8 @@ public class Reconciliation {
                       (UUID) job.get("tenant_id"),
                       (String) job.get("aggregate_type"),
                       (UUID) job.get("aggregate_id"),
-                      ((Number) job.get("source_version")).longValue());
+                      ((Number) job.get("source_version")).longValue(),
+                      Boolean.TRUE.equals(job.get("force_embeddings")));
                 } else outcome = repairPoint(parse((String) job.get("point_id")));
                 db.update(
                     "UPDATE indexing.repairs SET status='done',last_error=NULL,outcome=? WHERE id=?",
@@ -224,7 +248,7 @@ public class Reconciliation {
             }));
   }
 
-  private void repairAggregate(UUID tenant, String type, UUID id, long version) {
+  private void repairAggregate(UUID tenant, String type, UUID id, long version, boolean force) {
     db.update(
         "INSERT INTO indexing.state(tenant_id,aggregate_type,aggregate_id,desired_version) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
         tenant,
@@ -242,7 +266,7 @@ public class Reconciliation {
         type,
         id,
         Math.max(version, ((Number) state.get("desired_version")).longValue()),
-        true);
+        !force);
   }
 
   private String repairPoint(JsonNode pointId) {
