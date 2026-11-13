@@ -22,6 +22,8 @@ format:
 renew-demo:
 	bash scripts/seed.sh --renew-tokens
 
-.PHONY: cdc-check
+.PHONY: test-cdc cdc-check
+test-cdc:
+	bash scripts/test.sh clean verify -Dcdc.tests=true
 cdc-check:
 	$(COMPOSE) run --rm --no-deps connector-init check
