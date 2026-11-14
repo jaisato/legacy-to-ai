@@ -18,3 +18,20 @@ GRANT CONNECT ON DATABASE legacy_analytics TO analytics_ingest,analytics_publish
 \connect legacy_analytics
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 SQL
+
+psql -X --no-password --username legacy --dbname legacy --quiet <<'SQL'
+\set ON_ERROR_STOP on
+\getenv polaris_password POLARIS_DATABASE_PASSWORD
+\getenv dagster_password DAGSTER_DATABASE_PASSWORD
+SELECT format('CREATE ROLE %I',name) FROM unnest(ARRAY['polaris','dagster']) name WHERE NOT EXISTS(SELECT FROM pg_roles WHERE rolname=name) \gexec
+SELECT format('ALTER ROLE polaris LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L',:'polaris_password') \gexec
+SELECT format('ALTER ROLE dagster LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L',:'dagster_password') \gexec
+SELECT 'CREATE DATABASE polaris OWNER polaris' WHERE NOT EXISTS(SELECT FROM pg_database WHERE datname='polaris') \gexec
+SELECT 'CREATE DATABASE dagster OWNER dagster' WHERE NOT EXISTS(SELECT FROM pg_database WHERE datname='dagster') \gexec
+REVOKE ALL ON DATABASE polaris,dagster FROM PUBLIC;
+\connect polaris
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA IF NOT EXISTS polaris_schema AUTHORIZATION polaris;
+\connect dagster
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+SQL

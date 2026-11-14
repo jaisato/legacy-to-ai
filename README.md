@@ -1,22 +1,24 @@
 # Legacy to AI
 
 Private portfolio project: a Spring commerce monolith with transactional outbox,
-CDC-driven incremental semantic search and planned analytical projections.
+CDC-driven incremental semantic search and transactional analytical projections.
 
 Phases 0–2 provide the commerce source, permissions, outbox, Kafka and Debezium.
 Phase 3 adds a separate Spring AI search/index service, Qdrant and local BGE-M3
 embeddings. Its integration and release evidence is tracked in the
 [phase 3 handoff](docs/phase3-handoff.md); the presence of these components does
-not establish the phase 8 acceptance targets. Reconciliation, analytics,
-the assistant and remote deployment remain subsequent phases. See the
+not establish the phase 8 acceptance targets. Phase 4 adds index repair/rebuild;
+phase 5 adds typed analytical events, durable Go ingestion, Dagster, Polaris,
+S3/Iceberg and independent DuckDB queries. The assistant and remote deployment
+remain subsequent phases. See the
 [approved plan](docs/plan.md), [domain/API contract](docs/domain.md) and
 [CDC operations](docs/cdc.md).
 
 ## Native Docker
 
-Requires Docker Engine and Compose on Linux or WSL2. Application builds and Java
-tests run in containers; host Java and Maven are unnecessary. The explicit
-real-model check additionally uses Python 3 from the host standard library.
+Requires Docker Engine and Compose on Linux x86_64 or WSL2 x86_64. Application builds and Java
+tests run in containers; host Java and Maven are unnecessary. Host Python 3
+(standard library only) handles bootstrap, reconciliation and verification.
 
 ```sh
 make local-up
@@ -160,3 +162,26 @@ Original quarantine receipts remain intact. A canonical event-ID/hash registry a
 `python3 scripts/test-real-backfill.py` corrupts only its own synthetic product's vector while keeping its metadata intact, executes the full force-backfill CLI and verifies the original BGE vector/current authorized hit return, then deletes its product. This is functional evidence rather than a load/freshness claim.
 
 Versioned BGE template rebuild, activation, retained rollback and explicit abort/prune: see [the generation runbook](docs/phase4-generations-handoff.md). `make reindex` builds a candidate; `make generation-status` shows durable lifecycle and admitted work. Activation remains an explicit admin operation.
+
+## Analytics
+
+`make local-up` includes the analytical services. To add them to an already
+running source/search stack, use `make analytics-up`. `make analytics-query`
+reads actual Iceberg metadata/files through DuckDB. `make analytics-reconcile`
+creates an immutable source baseline, waits for its publication and compares
+exact grouped counts/amounts, retaining its UUID and evidence under `.local`.
+Repeat with `BASELINE_ID=<uuid>` after an uncertain response; do not invent a new
+baseline just to hide a failed comparison.
+
+`make test-analytics` runs the isolated PostgreSQL/Kafka Go suite with race
+detection. `make test-lake` creates its own credentials, Docker project and volumes,
+checks uncertain commits and independent reads, then verifies Dagster publication
+and persistence across a full analytical-service restart. It only removes its own
+test resources. Neither command accesses a host `.aws` directory. The runtime
+uses explicit service credentials; catalog, S3, Dagster and database ports are not
+published to the host.
+
+See [phase 5 architecture and recovery](docs/phase5-analytics.md). A single broker,
+PostgreSQL instance and S3 backend are not high availability. Historical v1 events
+have no reconstructed facts. Physical erasure of old snapshots, remote deployment,
+backup/restore and sustained freshness/load targets remain separate work.

@@ -1,6 +1,6 @@
 x-ingest: &ingest
   build: ./services/analytics-ingest
-  image: legacy-to-ai-analytics-ingest:local
+  image: ${ANALYTICS_INGEST_IMAGE:-legacy-to-ai-analytics-ingest:local}
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
@@ -21,6 +21,8 @@ services:
       ANALYTICS_INGEST_PASSWORD: ${ANALYTICS_INGEST_PASSWORD:?Run make bootstrap}
       ANALYTICS_PUBLISHER_PASSWORD: ${ANALYTICS_PUBLISHER_PASSWORD:?Run make bootstrap}
       ANALYTICS_READER_PASSWORD: ${ANALYTICS_READER_PASSWORD:?Run make bootstrap}
+      POLARIS_DATABASE_PASSWORD: ${POLARIS_DATABASE_PASSWORD:?Run make bootstrap}
+      DAGSTER_DATABASE_PASSWORD: ${DAGSTER_DATABASE_PASSWORD:?Run make bootstrap}
     volumes: [./docker/analytics/provision.sh:/provision.sh:ro]
     depends_on:
       db: {condition: service_healthy}
@@ -56,3 +58,273 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+  lake-data-init:
+    profiles: [analytics]
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    user: '0:0'
+    entrypoint: [chown, -R, '10001:10001', /data]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    volumes: [lake-data:/data]
+  seaweed-core:
+    profiles: [analytics]
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    user: '10001:10001'
+    command: [mini, -master.telemetry=false, -dir=/data, -ip=seaweed-core, -bucket=warehouse, -admin.ui=false, -s3.iam=false, -s3.port.iceberg=0, -s3.port.lance=0, -volume.max=4, -master.volumeSizeLimitMB=1024]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    restart: unless-stopped
+    volumes: [lake-data:/data]
+    networks: [lake-backend]
+    depends_on:
+      lake-data-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://localhost:8888/]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  s3:
+    profiles: [analytics]
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    user: '10001:10001'
+    command: [s3, -filer=seaweed-core:8888, -port=8333, -config=/s3.json, -iam=false, -port.iceberg=0, -port.lance=0]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    restart: unless-stopped
+    networks: [default, lake-backend]
+    volumes: ["${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/s3.json:/s3.json:ro"]
+    depends_on:
+      seaweed-core: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, 'test "$$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8333/)" = 403']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  polaris-bootstrap:
+    profiles: [analytics]
+    image: apache/polaris-admin-tool:1.8.0@sha256:34dde19bb321aef5925a14ba90b69e26e982a5dcbda76a9d0cfc1aac1534ba4e
+    user: '10001:10001'
+    command: [bootstrap, -f, /credentials.json]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    environment: &polaris-database
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_USERNAME: polaris
+      QUARKUS_DATASOURCE_PASSWORD: ${POLARIS_DATABASE_PASSWORD:?Run make bootstrap}
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://db:5432/polaris
+      QUARKUS_OTEL_SDK_DISABLED: 'true'
+    volumes: ["${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/root.json:/credentials.json:ro"]
+    depends_on:
+      analytics-provision: {condition: service_completed_successfully}
+  polaris:
+    profiles: [analytics]
+    image: apache/polaris:1.8.0@sha256:347615e736cab2c9be0d8c464552ac930be4755302bb0aeb745216bbae99ba5b
+    user: '10001:10001'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    restart: unless-stopped
+    environment:
+      <<: *polaris-database
+      POLARIS_REALM_CONTEXT_REALMS: POLARIS
+      AWS_ACCESS_KEY_ID: legacy-catalog
+      AWS_SECRET_ACCESS_KEY: ${S3_CATALOG_SECRET:?Run make bootstrap}
+      AWS_EC2_METADATA_DISABLED: 'true'
+    depends_on:
+      polaris-bootstrap: {condition: service_completed_successfully}
+      s3: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://localhost:8182/q/health/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+  catalog-init:
+    profiles: [analytics]
+    build: ./services/analytics-publisher
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    command: [catalog_init.py]
+    user: '${LOCAL_UID:?Run make bootstrap}:${LOCAL_GID:?Run make bootstrap}'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    volumes: ["${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}:/credentials"]
+    depends_on:
+      polaris: {condition: service_healthy}
+  table-init:
+    profiles: [analytics]
+    build: ./services/analytics-publisher
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    command: [lake.py]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    environment:
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes: ["${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/publisher.json:/credentials/publisher.json:ro"]
+    depends_on:
+      catalog-init: {condition: service_completed_successfully}
+  analytics-publish:
+    profiles: [maintenance]
+    build: ./services/analytics-publisher
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    command: [publish.py]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    environment: &publisher-env
+      PGHOST: db
+      PGDATABASE: legacy_analytics
+      PGUSER: analytics_publisher
+      PGPASSWORD: ${ANALYTICS_PUBLISHER_PASSWORD:?Run make bootstrap}
+      PGSSLMODE: disable
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes: ["${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/publisher.json:/credentials/publisher.json:ro"]
+
+
+  dagster-data-init:
+    profiles: [analytics]
+    image: python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+    user: '0:0'
+    entrypoint: [chown, -R, '10001:10001', /var/lib/dagster]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    volumes: [dagster-data:/var/lib/dagster]
+  dagster-init:
+    profiles: [analytics]
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    entrypoint: [dagster]
+    command: [instance, migrate]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    environment:
+      DAGSTER_DATABASE_PASSWORD: ${DAGSTER_DATABASE_PASSWORD:?Run make bootstrap}
+    volumes:
+      - ./docker/dagster/dagster.yaml:/opt/dagster/dagster.yaml:ro
+      - dagster-data:/var/lib/dagster
+    depends_on:
+      analytics-provision: {condition: service_completed_successfully}
+      dagster-data-init: {condition: service_completed_successfully}
+  analytics-code:
+    profiles: [analytics]
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    entrypoint: [dagster]
+    command: [api, grpc, -h, 0.0.0.0, -p, '4000', -m, definitions]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1536m
+    restart: unless-stopped
+    environment:
+      <<: *publisher-env
+      DAGSTER_DATABASE_PASSWORD: ${DAGSTER_DATABASE_PASSWORD:?Run make bootstrap}
+    volumes:
+      - "${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/publisher.json:/credentials/publisher.json:ro"
+      - ./docker/dagster/dagster.yaml:/opt/dagster/dagster.yaml:ro
+      - dagster-data:/var/lib/dagster
+    depends_on:
+      table-init: {condition: service_completed_successfully}
+      analytics-migrate: {condition: service_completed_successfully}
+      dagster-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, dagster, api, grpc-health-check, -h, localhost, -p, '4000']
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+  analytics-daemon:
+    profiles: [analytics]
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    entrypoint: [dagster-daemon]
+    command: [run, -w, /opt/dagster/workspace.yaml]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    restart: unless-stopped
+    environment:
+      DAGSTER_DATABASE_PASSWORD: ${DAGSTER_DATABASE_PASSWORD:?Run make bootstrap}
+    volumes:
+      - ./docker/dagster/dagster.yaml:/opt/dagster/dagster.yaml:ro
+      - ./docker/dagster/workspace.yaml:/opt/dagster/workspace.yaml:ro
+      - dagster-data:/var/lib/dagster
+    depends_on:
+      analytics-code: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, dagster-daemon, liveness-check]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+  analytics-web:
+    profiles: [analytics]
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    entrypoint: [dagster-webserver]
+    command: [-h, 0.0.0.0, -p, '3000', -w, /opt/dagster/workspace.yaml]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    restart: unless-stopped
+    environment:
+      DAGSTER_DATABASE_PASSWORD: ${DAGSTER_DATABASE_PASSWORD:?Run make bootstrap}
+    volumes:
+      - ./docker/dagster/dagster.yaml:/opt/dagster/dagster.yaml:ro
+      - ./docker/dagster/workspace.yaml:/opt/dagster/workspace.yaml:ro
+      - dagster-data:/var/lib/dagster
+    depends_on:
+      analytics-code: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info',timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+  analytics-query:
+    profiles: [maintenance]
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    command: [query.py]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 768m
+    environment:
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes: ["${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/reader.json:/credentials/reader.json:ro"]
+
+volumes:
+  dagster-data:
+  lake-data:
+networks:
+  lake-backend:
+    internal: true

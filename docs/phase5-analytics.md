@@ -1,6 +1,6 @@
 # Phase 5 — transactional analytical history
 
-Phase 5 is in progress. A compatible event reader is the first feature; an event schema alone is not a working analytics pipeline.
+Phase 5 is implemented and validated in native Docker. This record distinguishes the compatible event contract, transactional source, durable ingestion and persistent analytical publication; final publication is gated by pull-request CI.
 
 ## Feature sequence and rollout
 
@@ -27,9 +27,9 @@ PyIceberg 0.12 introduces internal conflict retry/cleanup behavior. The publishe
 
 For bounded Kafka batches, use `BlockRebalanceOnPoll`, `PollRecords` and `AllowRebalance`; commit offsets only for records durably handled in partition order. See the [franz-go consumer example](https://github.com/twmb/franz-go/tree/master/examples/goroutine_per_partition_consuming).
 
-## Acceptance still required
+## Functional acceptance
 
-Persistent native Docker startup/restart, v1/v2 staging, duplicates/collisions, invalid-record quarantine, source rollback atomicity, consumer restart/rebalance, lost catalog response, exact replay, independent Iceberg reads and source reconciliation must pass before this phase is complete. The phase 8 freshness/load targets remain separate acceptance work.
+Persistent native Docker startup/restart, v1/v2 staging, duplicates/collisions, invalid-record quarantine, source rollback atomicity, consumer restart/rebalance, lost catalog response, process termination after catalog commit, exact replay, independent Iceberg reads and source reconciliation have passed. The phase 8 freshness/load targets remain separate acceptance work.
 
 ## Contract feature verification
 
@@ -54,3 +54,107 @@ A maximum of 100 returned records is sorted by topic/partition/offset and commit
 The exact franz-go 1.22.3 source distinguishes initial positioning from reset behavior: initial consumption begins at the earliest retained offset, while `NoResetOffset` makes out-of-range recovery fail closed. An assignment hook checks retained offsets against durable receipts when Kafka group offsets have expired. A fresh installation cannot prove history preceding retained Kafka data; use an explicit source baseline for current-state reconciliation. The baseline does not recreate missing history. Cluster identity is pinned in the ledger; restore broker data and analytics state coherently. Do not reuse a Kafka cluster identity to silently replace its data.
 
 Verification: the isolated native Docker harness uses real PostgreSQL and Kafka, race detection and a minimum 85% Go **statement** coverage gate (distinct from the Java branch coverage gate). The final local run passed 15 tests with 86.3% statement coverage, including the 177-record shared contract corpus, concurrent duplicates, event/version collisions, invalid-record quarantine, capacity rollback/recovery, receipt-insert failure, a lost offset commit followed by restart, two-consumer rebalance/departure, expired-offset retention loss, runtime health/database outage, migration drift and graceful shutdown. The shutdown test initially exposed normal cancellation being reported as a failed batch; that behavior was corrected and the full suite rerun. Earlier compile/harness setup failures and all reports remain under `.local/phase5-evidence/ingest/` and `.local/ingest-*.log`. Iceberg publication, independent reads and final end-to-end reconciliation remain required.
+
+## Persistent publication and independent reads
+
+The native analytical stack pins Polaris 1.8.0 (PostgreSQL REST catalog), SeaweedFS
+4.53 (persistent S3), Dagster 1.13.30, PyIceberg 0.12.0, PyArrow 26.0.1 and DuckDB
+2.0.0. Python dependencies are locked by wheel hash for CPython 3.12 Linux x86_64.
+The official DuckDB `httpfs`, `avro` and `iceberg` binaries are installed and hash
+verified while building the image; runtime auto-install is disabled. No host cloud
+credential discovery/mount is required. Polaris and PyArrow receive explicit
+scoped S3 credentials, STS is disabled for this backend, and credentials are not
+vended to clients. The S3 frontend alone joins the private backend network, so
+query clients cannot address the unauthenticated filer by service name.
+
+A separate PostgreSQL ledger stores stable batches (at most 1,000 events), immutable
+membership/checksum, the table UUID, snapshot ID and exact Iceberg commit request.
+A session advisory lock and unique unresolved-batch constraint serialize publishers.
+Only `prepared → committing → published` proceeds; a request is durable before
+sending HTTP. On an uncertain result, a fresh process verifies the original snapshot
+and checksum or retries the exact original request with its original main-snapshot
+condition. It never silently rebases. Conflicts remain unresolved and block later
+batches. The wrapper converts uncertain catalog errors to PyIceberg's unknown
+commit outcome so its conflict cleanup cannot delete potentially committed files.
+
+Dagster runs a daemon, gRPC code service and internal web service with PostgreSQL
+run storage and persistent logs. The sensor skips when work is absent or a run is
+already pending, and the run coordinator allows one run at a time. These are
+scheduling conveniences: duplicate runs still go through the durable writer gate.
+The query service has separate catalog and S3 read credentials. REST discovers the
+current metadata location; DuckDB reads Iceberg files independently. Current state
+selects the highest business version and applies deletion; a newer v1 event with
+unavailable facts suppresses older facts, and the CLI reports the number of
+aggregates whose latest state is unavailable. At equal version, a typed snapshot
+can supply the missing facts; baseline reconciliation
+selects the exact immutable baseline UUID. Repeated order updates are not repeated
+sales.
+
+### Recovery and limits
+
+- Database/Kafka failures restart ingestion and replay uncommitted offsets. Inspect
+  `analytics.receipts` reasons and `analytics.capacity`; do not delete receipts to
+  hide collisions or force progress past capacity/retention loss.
+- For a `committing` batch, restore catalog/S3 connectivity and let the publisher
+  resolve/retry its saved request. Never clear the row, append a replacement batch,
+  expire snapshots or remove orphan files while its outcome is unresolved.
+- A changed table identity, missing/colliding snapshot or external main-head conflict
+  requires investigation against the preserved request and catalog history. The
+  implementation fails closed; it does not automatically discard history. No
+  snapshot expiration, compaction or orphan-file removal job is enabled.
+- The bootstrap bounds remain 100,000 source aggregates and 10,000 audit runs;
+  staging bounds are two million events/five million receipts. S3 uses four 1 GiB
+  volume slots in this native reference deployment. Provision capacity and a
+  coordinated retention policy before larger workloads. No HA or production
+  backup guarantee is implied.
+
+The isolated suite exercises exact amounts, historical v1 absence, explicit baseline
+selection, stale deletion replay, lost/unsent commit recovery, external-head conflict,
+immutable membership, concurrent writer exclusion and reader permissions. The first
+query attempt identified the Iceberg extension's additional `avro` dependency; it
+is now explicitly pinned and loaded. Initial infrastructure failures (image-owned
+volume permissions, a wrongly scoped telemetry flag, and missing explicit AWS
+catalog credentials) are retained with their corrections in local evidence.
+Native source reconciliation is recorded below. Full pull-request CI remains the
+publication gate; passing these functional checks does not establish phase 8 load
+or remote-production acceptance.
+
+### Final local evidence (2026-11-14)
+
+- PR #13 introduced the compatible reader/immutable contract, PR #14 transactional
+  v2 snapshots/baselines, and PR #15 Go ingestion. All were reviewed and merged
+  after successful complete CI.
+- Source verification passed 55 tests with CDC enabled and its coverage gate.
+  The final Go suite with the publication migration passed 15 tests under race
+  detection at 86.8% statement coverage.
+- The final isolated lake suite passed nine integration tests, including 1,001
+  events across bounded batches, maximum exact monetary totals, unavailable newer
+  legacy facts, a lost HTTP response, an unsent request and actual process exit
+  immediately after a successful catalog commit. Each recovery preserves the
+  persisted snapshot/request and avoids duplicate rows. A complete subsequent
+  PostgreSQL/S3/catalog/Dagster restart preserved the same table UUID, snapshot ID
+  and independently queried event.
+- Native candidate `df28e44` started all analytical services healthy alongside the
+  existing source/search stack. The source outbox, Go ledger and DuckDB/Iceberg
+  initially contained **320 events** (176 v1 and 144 v2), with **320 distinct event IDs**,
+  zero quarantines and two published batches. All 72 initial current aggregates had
+  typed facts; no current aggregate relies on an unavailable older version.
+- Baseline `513c2413-9fe3-4bb3-8a85-49707ee1d4ad` reconciled **72 entities** and every
+  grouped count, exact amount, stock, status and quantity against its immutable
+  source cut and remained identical when repeated after subsequent mutations.
+  The native application check passed real catalog, order, cancellation, stock,
+  authorization and CDC checks, producing eight additional source events and
+  bringing the source to 75 entities. A subsequent baseline
+  `51c3796a-ac19-43cd-886f-93db865e0fd7` reconciled all **75 entities** exactly.
+  Final ledger/Iceberg state is **403 events / 403 distinct IDs**, 176 v1 and 227 v2,
+  four published batches, zero quarantines and no unavailable current aggregates.
+  Evidence is in
+  `.local/phase5-evidence/lake-native/` and `.local/phase5-evidence/reconciliation/`.
+  Isolated logs, including failed attempts and cleanup, are retained under
+  `.local/phase5-evidence/lake/`; final isolated run:
+  `20261114t184617-6749ad30`.
+
+Phases 6–10 remain pending: authorized assistant/MCP/UI, observability, measured
+quality/load/chaos acceptance, Hetzner/Cloudflare production with backup/restore,
+and portfolio/release deliverables. No remote deployment or sustained freshness
+SLA is claimed by this phase.

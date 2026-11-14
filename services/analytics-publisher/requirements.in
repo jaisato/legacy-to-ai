@@ -1,0 +1,8 @@
+dagster==1.13.30
+dagster-postgres==0.29.30
+dagster-webserver==1.13.30
+pyiceberg[pyarrow]==0.12.0
+duckdb==2.0.0
+pyarrow==26.0.1
+psycopg[binary]==3.3.9
+boto3==1.44.3
