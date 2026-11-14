@@ -23,4 +23,3 @@ services:
       - dagster-data:/var/lib/dagster
       - ${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/publisher.json:/credentials/publisher.json:ro
       - ${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/reader.json:/credentials/reader.json:ro
-

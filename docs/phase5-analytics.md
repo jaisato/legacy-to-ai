@@ -1,6 +1,6 @@
 # Phase 5 — transactional analytical history
 
-Phase 5 is in progress. A compatible event reader is the first feature; an event schema alone is not a working analytics pipeline.
+Phase 5 is implemented and validated in native Docker. This record distinguishes the compatible event contract, transactional source, durable ingestion and persistent analytical publication; final publication is gated by pull-request CI.
 
 ## Feature sequence and rollout
 
@@ -27,9 +27,9 @@ PyIceberg 0.12 introduces internal conflict retry/cleanup behavior. The publishe
 
 For bounded Kafka batches, use `BlockRebalanceOnPoll`, `PollRecords` and `AllowRebalance`; commit offsets only for records durably handled in partition order. See the [franz-go consumer example](https://github.com/twmb/franz-go/tree/master/examples/goroutine_per_partition_consuming).
 
-## Acceptance still required
+## Functional acceptance
 
-Persistent native Docker startup/restart, v1/v2 staging, duplicates/collisions, invalid-record quarantine, source rollback atomicity, consumer restart/rebalance, lost catalog response, exact replay, independent Iceberg reads and source reconciliation must pass before this phase is complete. The phase 8 freshness/load targets remain separate acceptance work.
+Persistent native Docker startup/restart, v1/v2 staging, duplicates/collisions, invalid-record quarantine, source rollback atomicity, consumer restart/rebalance, lost catalog response, process termination after catalog commit, exact replay, independent Iceberg reads and source reconciliation have passed. The phase 8 freshness/load targets remain separate acceptance work.
 
 ## Contract feature verification
 
@@ -115,5 +115,39 @@ query attempt identified the Iceberg extension's additional `avro` dependency; i
 is now explicitly pinned and loaded. Initial infrastructure failures (image-owned
 volume permissions, a wrongly scoped telemetry flag, and missing explicit AWS
 catalog credentials) are retained with their corrections in local evidence.
-Native source reconciliation and final CI are the remaining release gates for this
-feature until their results are recorded below.
+Native source reconciliation is recorded below. Full pull-request CI remains the
+publication gate; passing these functional checks does not establish phase 8 load
+or remote-production acceptance.
+
+### Final local evidence (2026-11-14)
+
+- PR #13 introduced the compatible reader/immutable contract, PR #14 transactional
+  v2 snapshots/baselines, and PR #15 Go ingestion. All were reviewed and merged
+  after successful complete CI.
+- Source verification passed 55 tests with CDC enabled and its coverage gate.
+  The final Go suite with the publication migration passed 15 tests under race
+  detection at 86.8% statement coverage.
+- The final isolated lake suite passed nine integration tests, including 1,001
+  events across bounded batches, maximum exact monetary totals, unavailable newer
+  legacy facts, a lost HTTP response, an unsent request and actual process exit
+  immediately after a successful catalog commit. Each recovery preserves the
+  persisted snapshot/request and avoids duplicate rows. A complete subsequent
+  PostgreSQL/S3/catalog/Dagster restart preserved the same table UUID, snapshot ID
+  and independently queried event.
+- Native candidate `df28e44` started all analytical services healthy alongside the
+  existing source/search stack. The source outbox, Go ledger and DuckDB/Iceberg
+  each contain **320 events** (176 v1 and 144 v2), with **320 distinct event IDs**,
+  zero quarantines and two published batches. All 72 current aggregates have
+  typed facts; no current aggregate relies on an unavailable older version.
+- Baseline `513c2413-9fe3-4bb3-8a85-49707ee1d4ad` reconciled **72 entities** and every
+  grouped count, exact amount, stock, status and quantity against its immutable
+  source cut. The native application readiness check also passed. Evidence is in
+  `.local/phase5-evidence/lake-native/` and `.local/phase5-evidence/reconciliation/`.
+  Isolated logs, including failed attempts and cleanup, are retained under
+  `.local/phase5-evidence/lake/`; final isolated run:
+  `20261114t184617-6749ad30`.
+
+Phases 6–10 remain pending: authorized assistant/MCP/UI, observability, measured
+quality/load/chaos acceptance, Hetzner/Cloudflare production with backup/restore,
+and portfolio/release deliverables. No remote deployment or sustained freshness
+SLA is claimed by this phase.
