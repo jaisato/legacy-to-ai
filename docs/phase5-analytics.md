@@ -136,12 +136,19 @@ or remote-production acceptance.
   and independently queried event.
 - Native candidate `df28e44` started all analytical services healthy alongside the
   existing source/search stack. The source outbox, Go ledger and DuckDB/Iceberg
-  each contain **320 events** (176 v1 and 144 v2), with **320 distinct event IDs**,
-  zero quarantines and two published batches. All 72 current aggregates have
+  initially contained **320 events** (176 v1 and 144 v2), with **320 distinct event IDs**,
+  zero quarantines and two published batches. All 72 initial current aggregates had
   typed facts; no current aggregate relies on an unavailable older version.
 - Baseline `513c2413-9fe3-4bb3-8a85-49707ee1d4ad` reconciled **72 entities** and every
   grouped count, exact amount, stock, status and quantity against its immutable
-  source cut. The native application readiness check also passed. Evidence is in
+  source cut and remained identical when repeated after subsequent mutations.
+  The native application check passed real catalog, order, cancellation, stock,
+  authorization and CDC checks, producing eight additional source events and
+  bringing the source to 75 entities. A subsequent baseline
+  `51c3796a-ac19-43cd-886f-93db865e0fd7` reconciled all **75 entities** exactly.
+  Final ledger/Iceberg state is **403 events / 403 distinct IDs**, 176 v1 and 227 v2,
+  four published batches, zero quarantines and no unavailable current aggregates.
+  Evidence is in
   `.local/phase5-evidence/lake-native/` and `.local/phase5-evidence/reconciliation/`.
   Isolated logs, including failed attempts and cleanup, are retained under
   `.local/phase5-evidence/lake/`; final isolated run:
