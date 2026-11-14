@@ -1,0 +1,58 @@
+x-ingest: &ingest
+  build: ./services/analytics-ingest
+  image: legacy-to-ai-analytics-ingest:local
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 256m
+services:
+  analytics-provision:
+    profiles: [analytics]
+    image: postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065
+    entrypoint: [sh, /provision.sh]
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PGHOST: db
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Run make bootstrap}
+      ANALYTICS_MIGRATION_PASSWORD: ${ANALYTICS_MIGRATION_PASSWORD:?Run make bootstrap}
+      ANALYTICS_INGEST_PASSWORD: ${ANALYTICS_INGEST_PASSWORD:?Run make bootstrap}
+      ANALYTICS_PUBLISHER_PASSWORD: ${ANALYTICS_PUBLISHER_PASSWORD:?Run make bootstrap}
+      ANALYTICS_READER_PASSWORD: ${ANALYTICS_READER_PASSWORD:?Run make bootstrap}
+    volumes: [./docker/analytics/provision.sh:/provision.sh:ro]
+    depends_on:
+      db: {condition: service_healthy}
+  analytics-migrate:
+    <<: *ingest
+    profiles: [analytics]
+    command: [migrate]
+    environment:
+      PGHOST: db
+      PGDATABASE: legacy_analytics
+      PGUSER: analytics_migrator
+      PGPASSWORD: ${ANALYTICS_MIGRATION_PASSWORD:?Run make bootstrap}
+      PGSSLMODE: disable
+    depends_on:
+      analytics-provision: {condition: service_completed_successfully}
+  analytics-ingest:
+    <<: *ingest
+    profiles: [analytics]
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGDATABASE: legacy_analytics
+      PGUSER: analytics_ingest
+      PGPASSWORD: ${ANALYTICS_INGEST_PASSWORD:?Run make bootstrap}
+      PGSSLMODE: disable
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      analytics-migrate: {condition: service_completed_successfully}
+      kafka-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, /ingest, health]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s

@@ -71,3 +71,9 @@ analytics-baseline:
 	$(COMPOSE) run --rm --no-deps analytics-admin create
 analytics-baseline-status:
 	$(COMPOSE) run --rm --no-deps analytics-admin get
+
+.PHONY: analytics-up test-analytics
+analytics-up: bootstrap
+	$(COMPOSE) --profile analytics up --build --wait --wait-timeout 300 analytics-ingest
+test-analytics:
+	bash scripts/test-analytics.sh
