@@ -30,6 +30,10 @@ DO $$ DECLARE item record; BEGIN
         IF to_regclass('commerce.outbox') IS NOT NULL THEN
             REVOKE UPDATE, DELETE ON commerce.outbox FROM legacy_app;
         END IF;
+        IF to_regclass('commerce.analytics_baselines') IS NOT NULL THEN
+            REVOKE UPDATE, DELETE ON commerce.analytics_baselines FROM legacy_app;
+            REVOKE INSERT, UPDATE, DELETE ON commerce.analytics_current FROM legacy_app;
+        END IF;
     END IF;
     IF to_regclass('public.flyway_schema_history') IS NOT NULL THEN
         ALTER TABLE public.flyway_schema_history OWNER TO legacy_migrator;

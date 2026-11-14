@@ -14,6 +14,7 @@ services:
       DATABASE_URL: jdbc:postgresql://db:5432/legacy
       DATABASE_USER: legacy_app
       DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:?Run make bootstrap}
+      ANALYTICS_ADMIN_TOKEN: ${ANALYTICS_ADMIN_TOKEN:?Run make bootstrap}
       INDEX_ADMIN_TOKEN: ${INDEX_ADMIN_TOKEN:?Run make bootstrap}
       INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?Run make bootstrap}
       SEARCH_BASE_URL: http://search:8081
@@ -168,6 +169,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+  analytics-admin:
+    profiles: [maintenance]
+    image: python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+    entrypoint: [python, /baseline.py]
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    environment:
+      ANALYTICS_ADMIN_TOKEN: ${ANALYTICS_ADMIN_TOKEN:?Run make bootstrap}
+      BASELINE_ID: ${BASELINE_ID:-}
+    volumes: [./scripts/analytics-baseline.py:/baseline.py:ro]
   connector-init:
     profiles: [bootstrap]
     image: quay.io/debezium/connect:3.3.1.Final@sha256:18ad5f606365b69133fec658d63b37483a54af171b4c9561e00e87c0303ea443

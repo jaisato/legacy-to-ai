@@ -414,7 +414,7 @@ class CdcIntegrationTest {
     var schema =
         JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
             .getSchema(
-                Files.readString(Path.of("contracts/event-v1.schema.json")),
+                Files.readString(Path.of("contracts/event-v2.schema.json")),
                 com.networknt.schema.SchemaValidatorsConfig.builder()
                     .formatAssertionsEnabled(true)
                     .build());

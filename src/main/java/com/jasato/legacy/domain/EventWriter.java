@@ -18,6 +18,8 @@ public class EventWriter {
     this.json = json;
   }
 
+  @org.springframework.transaction.annotation.Transactional(
+      propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
   public void changed(UUID tenant, String type, UUID id, long version, String operation) {
     UUID event = UUID.randomUUID();
     var body = new LinkedHashMap<String, Object>();
@@ -27,9 +29,18 @@ public class EventWriter {
     body.put("aggregate_id", id.toString());
     body.put("aggregate_version", version);
     body.put("event_type", operation);
-    body.put("schema_version", 1);
+    body.put("schema_version", 2);
     body.put("occurred_at", Instant.now().toString());
     try {
+      var snapshot =
+          jdbc.queryForMap(
+              "SELECT aggregate_version,analytics::text FROM commerce.analytics_current WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?",
+              tenant,
+              type,
+              id);
+      if (((Number) snapshot.get("aggregate_version")).longValue() != version)
+        throw new IllegalStateException("Event version differs from source transaction");
+      body.put("analytics", json.readTree((String) snapshot.get("analytics")));
       jdbc.update(
           "INSERT INTO commerce.outbox(id,aggregatetype,aggregateid,type,payload) VALUES (?,?,?,?,?::jsonb)",
           event,
