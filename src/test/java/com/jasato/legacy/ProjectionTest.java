@@ -75,6 +75,52 @@ class ProjectionTest extends CommerceTestSupport {
   }
 
   @Test
+  void maximumOrderKeepsEveryPurchaseSnapshotAndExposesTypedFacts() throws Exception {
+    var names = new HashMap<String, String>();
+    var lines = new ArrayList<Map<String, Object>>();
+    for (int i = 0; i < 100; i++) {
+      String name = String.format("%03d", i) + "x".repeat(197);
+      var body = new HashMap<>(productBody(1));
+      body.put("name", name);
+      body.put("price", new java.math.BigDecimal("1.00"));
+      var product = call(post("/api/v1/products"), admin, body, UUID.randomUUID().toString(), 200);
+      String id = product.path("id").asText();
+      names.put(id, name);
+      lines.add(Map.of("productId", id, "quantity", 1));
+    }
+    var order =
+        call(
+            post("/api/v1/orders"),
+            admin,
+            Map.of("customerId", customer, "lines", lines),
+            UUID.randomUUID().toString(),
+            200);
+    String id = order.path("id").asText();
+    var read = call(get("/api/v1/orders/" + id), admin, null, null, 200);
+    assertThat(read.path("total").decimalValue()).isEqualByComparingTo("100.00");
+    assertThat(read.path("lines").size()).isEqualTo(100);
+    for (var line : read.path("lines")) {
+      assertThat(line.path("productName").asText())
+          .isEqualTo(names.get(line.path("productId").asText()));
+      assertThat(line.path("unitPrice").decimalValue()).isEqualByComparingTo("1.00");
+      assertThat(line.path("quantity").asInt()).isEqualTo(1);
+    }
+    var projection = call(get(path("order", id)), SERVICE_TOKEN, null, null, 200);
+    assertThat(projection.path("text").asText().length()).isGreaterThan(20000);
+    var facts = projection.path("facts");
+    assertThat(facts.path("revision").asInt()).isEqualTo(1);
+    assertThat(facts.path("order").path("lines").size()).isEqualTo(100);
+    String previous = "";
+    for (var line : facts.path("order").path("lines")) {
+      String productId = line.path("productId").asText();
+      assertThat(productId.compareTo(previous)).isPositive();
+      previous = productId;
+      assertThat(line.path("name").asText()).isEqualTo(names.get(productId));
+    }
+    assertThat(facts.toString()).doesNotContain("@example.test", "Synthetic customer");
+  }
+
+  @Test
   void dedicatedCredentialAndProjectionExcludeIdentityData() throws Exception {
     var p = product(8);
     var url = path("product", p.path("id").asText());

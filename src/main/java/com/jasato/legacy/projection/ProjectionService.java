@@ -53,11 +53,20 @@ public class ProjectionService {
               + "\nPrecio EUR: "
               + row.get("price")
               + "\nStock: "
-              + row.get("stock"));
+              + row.get("stock"),
+          new Projection.Facts(
+              1,
+              new Projection.Product(
+                  title,
+                  (String) row.get("description"),
+                  (String) row.get("sku"),
+                  (java.math.BigDecimal) row.get("price"),
+                  ((Number) row.get("stock")).intValue()),
+              null));
     }
     var lines =
         jdbc.queryForList(
-            "SELECT product_name,unit_price,quantity FROM commerce.order_lines WHERE order_id=? ORDER BY product_id",
+            "SELECT product_id,product_name,unit_price,quantity FROM commerce.order_lines WHERE order_id=? ORDER BY product_id",
             id);
     StringBuilder text =
         new StringBuilder("Estado: ")
@@ -80,6 +89,21 @@ public class ProjectionService {
         false,
         (UUID) row.get("customer_id"),
         "Pedido " + id,
-        text.toString());
+        text.toString(),
+        new Projection.Facts(
+            1,
+            null,
+            new Projection.Order(
+                (String) row.get("status"),
+                (java.math.BigDecimal) row.get("total"),
+                lines.stream()
+                    .map(
+                        line ->
+                            new Projection.Line(
+                                (UUID) line.get("product_id"),
+                                (String) line.get("product_name"),
+                                (java.math.BigDecimal) line.get("unit_price"),
+                                ((Number) line.get("quantity")).intValue()))
+                    .toList())));
   }
 }

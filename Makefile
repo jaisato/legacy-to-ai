@@ -8,11 +8,12 @@ local-core-up: bootstrap
 	$(COMPOSE) run --rm --no-deps connector-init
 local-up: local-core-up
 	$(COMPOSE) --profile search up --build --wait --wait-timeout 1800
+	$(MAKE) generation-upgrade
 local-check:
 	bash scripts/local-check.sh
 local-down:
 	$(COMPOSE) --profile search down
-test:
+test: test-generation-cli
 	bash scripts/test.sh
 .PHONY: seed format
 seed:
@@ -48,8 +49,19 @@ backfill:
 
 .PHONY: reindex generation-status test-real-generations
 reindex:
-	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /generations.py rebuild --template v2
+	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /generations.py rebuild --template v3
 generation-status:
 	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /generations.py generation-status
 test-real-generations:
 	python3 scripts/test-real-generations.py
+
+.PHONY: generation-upgrade test-real-bounds
+generation-upgrade:
+	$(COMPOSE) run --rm --no-deps --entrypoint python maintenance /generations.py upgrade-v3
+test-real-bounds:
+	python3 scripts/test-real-bounds.py
+
+.PHONY: test-generation-cli
+test-generation-cli:
+	python3 scripts/test-generation-cli.py
+	python3 scripts/test-bounds-harness.py

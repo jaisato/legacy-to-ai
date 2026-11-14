@@ -34,7 +34,7 @@ public record Generation(
         || !VectorIndex.MODEL.equals(model)
         || dimensions != 1024
         || !"Cosine".equals(distance)
-        || !Set.of("v1", "v2").contains(String.valueOf(template))
+        || !Set.of("v1", "v2", "v3").contains(String.valueOf(template))
         || !"raw-v1".equals(query)
         || (legacyIds
             && (!LEGACY_ID.equals(id)
@@ -62,6 +62,7 @@ public record Generation(
   }
 
   String document(Projection p) {
+    if (template.equals("v3")) return BoundedDocument.render(p, 0).content();
     String content =
         (template.equals("v2") ? "Entity: " + p.type() + "\n" : "") + p.title() + "\n" + p.text();
     if (content.length() > 16000)

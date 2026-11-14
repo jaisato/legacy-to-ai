@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual warm pinned-BGE v1→v2, retained updates/deletes and rollback smoke. No SLA claim."""
+"""Actual warm pinned-BGE active→v3, retained updates/deletes and rollback smoke. No SLA claim."""
 import datetime
 import json
 from pathlib import Path
@@ -79,8 +79,13 @@ report = {'checked_at': datetime.datetime.now(datetime.timezone.utc).isoformat()
 products = []
 try:
     initial = cli('generation-status')
+    assert not initial['control']['gated'], 'Generation control is gated'
+    if sum(g['lifecycle'] != 'pruned' for g in initial['generations']) >= 2:
+        raise RuntimeError('Lifecycle smoke needs one free generation slot; explicitly select/prune a retired generation before running')
     old = initial['control']['active_id']
-    assert old == '00000000-0000-0000-0000-000000000001', 'Smoke starts from legacy v1'
+    old_descriptor = next(g for g in initial['generations'] if g['id'] == old)
+    report['starting_generation'] = old_descriptor
+    report['rollback_destination'] = old
     old_collection = next(g['collection'] for g in initial['generations'] if g['id'] == old)
     for n in range(2):
         product = source('POST', '/products', {'sku': 'GEN-' + uuid.uuid4().hex[:16],
@@ -88,16 +93,16 @@ try:
             'price': 79.90, 'stock': 3})
         products.append(product)
         wait_hit(product)
-    rebuild = cli('rebuild', '--template', 'v2', '--wait-seconds', '600')
+    rebuild = cli('rebuild', '--template', 'v3', '--wait-seconds', '600')
     candidate = rebuild['target_id']
     status = cli('generation-status')
     descriptor = next(g for g in status['generations'] if g['id'] == candidate)
-    assert descriptor['template_revision'] == 'v2' and descriptor['dimensions'] == 1024
+    assert descriptor['template_revision'] == 'v3' and descriptor['dimensions'] == 1024
     collections = [old_collection, descriptor['collection']]
     states = wait_versions(collections, products[0])
     assert states[0][0]['id'] != states[1][0]['id']
-    assert states[0][0]['payload']['template_revision'] == 'v1'
-    assert states[1][0]['payload']['template_revision'] == 'v2'
+    assert states[0][0]['payload']['template_revision'] == old_descriptor['template_revision']
+    assert states[1][0]['payload']['template_revision'] == 'v3'
     assert states[0][0]['payload']['model_revision'] == states[1][0]['payload']['model_revision']
     cli('activate', '--target', candidate)
     wait_hit(products[0])
@@ -115,7 +120,7 @@ try:
     wait_versions(collections, doomed, deleted=True)
     cli('prune', '--target', candidate)
     report.update({'status': 'passed', 'generation': candidate, 'retained_update_delete': True,
-                   'rollback_current_authorized_hit': True, 'legacy_point_id_compatible': True})
+                   'rollback_current_authorized_hit': True, 'distinct_generation_point_ids': True})
 except Exception as error:
     report['failure_type'] = type(error).__name__
     raise

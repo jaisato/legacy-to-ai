@@ -246,6 +246,10 @@ public class Reconciliation {
   }
 
   public boolean repairOne() {
+    return HttpBudget.call(this::repairWithinBudget);
+  }
+
+  private boolean repairWithinBudget() {
     // Read immutable job identity before locking; all effects still happen after fence -> queue ->
     // state.
     var candidates =

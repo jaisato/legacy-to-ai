@@ -47,12 +47,20 @@ public class SourceClient {
 
   public Projection get(UUID tenant, String type, UUID id) {
     try {
-      var body =
+      var raw =
           client
               .get()
               .uri("/internal/v1/projections/{tenant}/{type}/{id}", tenant, type, id)
               .retrieve()
-              .body(com.fasterxml.jackson.databind.JsonNode.class);
+              .body(String.class);
+      var body =
+          raw == null
+              ? null
+              : new com.fasterxml.jackson.databind.ObjectMapper()
+                  .enable(
+                      com.fasterxml.jackson.databind.DeserializationFeature
+                          .USE_BIG_DECIMAL_FOR_FLOATS)
+                  .readTree(raw);
       if (body == null
           || !body.isObject()
           || !body.path("deleted").isBoolean()
@@ -63,7 +71,10 @@ public class SourceClient {
         throw new PermanentIndexException("Invalid source projection response");
       try {
         var projection =
-            new com.fasterxml.jackson.databind.ObjectMapper().treeToValue(body, Projection.class);
+            new com.fasterxml.jackson.databind.ObjectMapper()
+                .disable(com.fasterxml.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .disable(com.fasterxml.jackson.databind.MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                .treeToValue(body, Projection.class);
         if (!tenant.equals(projection.tenantId())
             || !type.equals(projection.type())
             || !id.equals(projection.id()))
@@ -72,6 +83,8 @@ public class SourceClient {
       } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
         throw new PermanentIndexException("Invalid source projection response");
       }
+    } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
+      throw new PermanentIndexException("Invalid source projection response");
     } catch (HttpClientErrorException.NotFound absent) {
       return null;
     }
