@@ -25,6 +25,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class InternalProjectionSecurity {
   @Bean
+  @Order(-2)
+  SecurityFilterChain analytics(HttpSecurity http, @Value("${analytics.admin-token:}") String token)
+      throws Exception {
+    return authenticated(http.securityMatcher("/internal/v1/analytics/**"), token);
+  }
+
+  @Bean
   @Order(-1)
   SecurityFilterChain inventory(HttpSecurity http, @Value("${index.admin-token:}") String token)
       throws Exception {

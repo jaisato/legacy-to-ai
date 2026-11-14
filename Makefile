@@ -65,3 +65,9 @@ test-real-bounds:
 test-generation-cli:
 	python3 scripts/test-generation-cli.py
 	python3 scripts/test-bounds-harness.py
+
+.PHONY: analytics-baseline analytics-baseline-status
+analytics-baseline:
+	$(COMPOSE) run --rm --no-deps analytics-admin create
+analytics-baseline-status:
+	$(COMPOSE) run --rm --no-deps analytics-admin get

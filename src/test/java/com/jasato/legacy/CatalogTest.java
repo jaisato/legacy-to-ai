@@ -202,7 +202,7 @@ class CatalogTest extends CommerceTestSupport {
             String.class,
             tenant.toString());
     assertThat(events).hasSize(3);
-    try (var schemaStream = Files.newInputStream(Path.of("contracts/event-v1.schema.json"))) {
+    try (var schemaStream = Files.newInputStream(Path.of("contracts/event-v2.schema.json"))) {
       var schema =
           JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(schemaStream);
       for (String event : events) {
