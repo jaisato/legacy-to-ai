@@ -1,0 +1,26 @@
+services:
+  lake-tests:
+    profiles: [test]
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    command: [-m, unittest, -v, test_publication]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    environment:
+      PGHOST: db
+      PGDATABASE: legacy_analytics
+      PGUSER: analytics_publisher
+      PGPASSWORD: ${ANALYTICS_PUBLISHER_PASSWORD:?Test credentials required}
+      PGSSLMODE: disable
+      AWS_EC2_METADATA_DISABLED: 'true'
+      LAKE_INTEGRATION: '1'
+      DAGSTER_DATABASE_PASSWORD: ${DAGSTER_DATABASE_PASSWORD:?Test credentials required}
+      TEST_MIGRATION_PASSWORD: ${ANALYTICS_MIGRATION_PASSWORD:?Run make bootstrap}
+    volumes:
+      - ./docker/dagster/dagster.yaml:/opt/dagster/dagster.yaml:ro
+      - dagster-data:/var/lib/dagster
+      - ${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/publisher.json:/credentials/publisher.json:ro
+      - ${ANALYTICS_SECRETS_DIR:-./.local/analytics-secrets}/reader.json:/credentials/reader.json:ro
+

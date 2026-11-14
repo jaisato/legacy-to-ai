@@ -54,3 +54,66 @@ A maximum of 100 returned records is sorted by topic/partition/offset and commit
 The exact franz-go 1.22.3 source distinguishes initial positioning from reset behavior: initial consumption begins at the earliest retained offset, while `NoResetOffset` makes out-of-range recovery fail closed. An assignment hook checks retained offsets against durable receipts when Kafka group offsets have expired. A fresh installation cannot prove history preceding retained Kafka data; use an explicit source baseline for current-state reconciliation. The baseline does not recreate missing history. Cluster identity is pinned in the ledger; restore broker data and analytics state coherently. Do not reuse a Kafka cluster identity to silently replace its data.
 
 Verification: the isolated native Docker harness uses real PostgreSQL and Kafka, race detection and a minimum 85% Go **statement** coverage gate (distinct from the Java branch coverage gate). The final local run passed 15 tests with 86.3% statement coverage, including the 177-record shared contract corpus, concurrent duplicates, event/version collisions, invalid-record quarantine, capacity rollback/recovery, receipt-insert failure, a lost offset commit followed by restart, two-consumer rebalance/departure, expired-offset retention loss, runtime health/database outage, migration drift and graceful shutdown. The shutdown test initially exposed normal cancellation being reported as a failed batch; that behavior was corrected and the full suite rerun. Earlier compile/harness setup failures and all reports remain under `.local/phase5-evidence/ingest/` and `.local/ingest-*.log`. Iceberg publication, independent reads and final end-to-end reconciliation remain required.
+
+## Persistent publication and independent reads
+
+The native analytical stack pins Polaris 1.8.0 (PostgreSQL REST catalog), SeaweedFS
+4.53 (persistent S3), Dagster 1.13.30, PyIceberg 0.12.0, PyArrow 26.0.1 and DuckDB
+2.0.0. Python dependencies are locked by wheel hash for CPython 3.12 Linux x86_64.
+The official DuckDB `httpfs`, `avro` and `iceberg` binaries are installed and hash
+verified while building the image; runtime auto-install is disabled. No host cloud
+credential discovery/mount is required. Polaris and PyArrow receive explicit
+scoped S3 credentials, STS is disabled for this backend, and credentials are not
+vended to clients. The S3 frontend alone joins the private backend network, so
+query clients cannot address the unauthenticated filer by service name.
+
+A separate PostgreSQL ledger stores stable batches (at most 1,000 events), immutable
+membership/checksum, the table UUID, snapshot ID and exact Iceberg commit request.
+A session advisory lock and unique unresolved-batch constraint serialize publishers.
+Only `prepared → committing → published` proceeds; a request is durable before
+sending HTTP. On an uncertain result, a fresh process verifies the original snapshot
+and checksum or retries the exact original request with its original main-snapshot
+condition. It never silently rebases. Conflicts remain unresolved and block later
+batches. The wrapper converts uncertain catalog errors to PyIceberg's unknown
+commit outcome so its conflict cleanup cannot delete potentially committed files.
+
+Dagster runs a daemon, gRPC code service and internal web service with PostgreSQL
+run storage and persistent logs. The sensor skips when work is absent or a run is
+already pending, and the run coordinator allows one run at a time. These are
+scheduling conveniences: duplicate runs still go through the durable writer gate.
+The query service has separate catalog and S3 read credentials. REST discovers the
+current metadata location; DuckDB reads Iceberg files independently. Current state
+selects the highest business version and applies deletion; a newer v1 event with
+unavailable facts suppresses older facts, and the CLI reports the number of
+aggregates whose latest state is unavailable. At equal version, a typed snapshot
+can supply the missing facts; baseline reconciliation
+selects the exact immutable baseline UUID. Repeated order updates are not repeated
+sales.
+
+### Recovery and limits
+
+- Database/Kafka failures restart ingestion and replay uncommitted offsets. Inspect
+  `analytics.receipts` reasons and `analytics.capacity`; do not delete receipts to
+  hide collisions or force progress past capacity/retention loss.
+- For a `committing` batch, restore catalog/S3 connectivity and let the publisher
+  resolve/retry its saved request. Never clear the row, append a replacement batch,
+  expire snapshots or remove orphan files while its outcome is unresolved.
+- A changed table identity, missing/colliding snapshot or external main-head conflict
+  requires investigation against the preserved request and catalog history. The
+  implementation fails closed; it does not automatically discard history. No
+  snapshot expiration, compaction or orphan-file removal job is enabled.
+- The bootstrap bounds remain 100,000 source aggregates and 10,000 audit runs;
+  staging bounds are two million events/five million receipts. S3 uses four 1 GiB
+  volume slots in this native reference deployment. Provision capacity and a
+  coordinated retention policy before larger workloads. No HA or production
+  backup guarantee is implied.
+
+The isolated suite exercises exact amounts, historical v1 absence, explicit baseline
+selection, stale deletion replay, lost/unsent commit recovery, external-head conflict,
+immutable membership, concurrent writer exclusion and reader permissions. The first
+query attempt identified the Iceberg extension's additional `avro` dependency; it
+is now explicitly pinned and loaded. Initial infrastructure failures (image-owned
+volume permissions, a wrongly scoped telemetry flag, and missing explicit AWS
+catalog credentials) are retained with their corrections in local evidence.
+Native source reconciliation and final CI are the remaining release gates for this
+feature until their results are recorded below.

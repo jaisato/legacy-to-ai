@@ -7,12 +7,12 @@ local-core-up: bootstrap
 	$(COMPOSE) up --build --wait --wait-timeout 300
 	$(COMPOSE) run --rm --no-deps connector-init
 local-up: local-core-up
-	$(COMPOSE) --profile search up --build --wait --wait-timeout 1800
+	$(COMPOSE) --profile search --profile analytics up --build --wait --wait-timeout 1800
 	$(MAKE) generation-upgrade
 local-check:
 	bash scripts/local-check.sh
 local-down:
-	$(COMPOSE) --profile search down
+	$(COMPOSE) --profile search --profile analytics down
 test: test-generation-cli
 	bash scripts/test.sh
 .PHONY: seed format
@@ -74,6 +74,14 @@ analytics-baseline-status:
 
 .PHONY: analytics-up test-analytics
 analytics-up: bootstrap
-	$(COMPOSE) --profile analytics up --build --wait --wait-timeout 300 analytics-ingest
+	$(COMPOSE) --profile analytics up --build --wait --wait-timeout 600 analytics-ingest analytics-daemon analytics-web
 test-analytics:
 	bash scripts/test-analytics.sh
+
+.PHONY: analytics-query analytics-reconcile test-lake
+analytics-query:
+	$(COMPOSE) run --rm --no-deps analytics-query
+analytics-reconcile:
+	python3 scripts/analytics-reconcile.py
+test-lake:
+	bash scripts/test-lake.sh

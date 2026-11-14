@@ -32,7 +32,7 @@ func integration(t *testing.T) (context.Context, *pgxpool.Pool, Store) {
 	if err = migrate(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = owner.Exec(ctx, "TRUNCATE analytics.receipts,analytics.versions,analytics.events,analytics.origin; UPDATE analytics.capacity SET events=0,receipts=0,max_events=2000000,max_receipts=5000000"); err != nil {
+	if _, err = owner.Exec(ctx, "TRUNCATE analytics.batch_items,analytics.batches,analytics.receipts,analytics.versions,analytics.events,analytics.origin; UPDATE analytics.capacity SET events=0,receipts=0,max_events=2000000,max_receipts=5000000"); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := pgxpool.ParseConfig("")
@@ -245,7 +245,9 @@ func TestMigrationsAreIdempotentAndDetectDrift(t *testing.T) {
 	if err := migrate(ctx, owner); err == nil {
 		t.Fatal("changed migration accepted")
 	}
-	for _, name := range []string{"001_ingest.sql"} {
+	entries, _ := migrations.ReadDir("migrations")
+	for _, entry := range entries {
+		name := entry.Name()
 		body, _ := migrations.ReadFile("migrations/" + name)
 		if _, err := owner.Exec(ctx, "UPDATE analytics.schema_migrations SET checksum=$1 WHERE name=$2", digest(body), name); err != nil {
 			t.Fatal(fmt.Errorf("restore fixture: %w", err))

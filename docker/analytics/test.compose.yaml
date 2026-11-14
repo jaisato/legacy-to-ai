@@ -19,6 +19,8 @@ services:
       ANALYTICS_INGEST_PASSWORD: ${TEST_PASSWORD}
       ANALYTICS_PUBLISHER_PASSWORD: ${TEST_PASSWORD}
       ANALYTICS_READER_PASSWORD: ${TEST_PASSWORD}
+      POLARIS_DATABASE_PASSWORD: ${TEST_PASSWORD}
+      DAGSTER_DATABASE_PASSWORD: ${TEST_PASSWORD}
     volumes: [./provision.sh:/provision.sh:ro]
     depends_on:
       db: {condition: service_healthy}

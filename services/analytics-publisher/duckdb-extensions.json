@@ -1,0 +1,19 @@
+{
+  "version": "v2.0.0",
+  "platform": "linux_amd64",
+  "repository": "https://extensions.duckdb.org",
+  "extensions": [
+    {
+      "name": "httpfs",
+      "sha256": "77e6c429aa04f25da7962572f12b19113e0ce46080fa1365ad66017aadcdb68d"
+    },
+    {
+      "name": "avro",
+      "sha256": "3f37797ca9a4ef3b5a07e65278c653fe0a32f7edea1498c801022fed49afedc7"
+    },
+    {
+      "name": "iceberg",
+      "sha256": "b93676e544e5c6843915fb3392e3b3c35859c065fa6ace7a26cb46ca4394e56d"
+    }
+  ]
+}
