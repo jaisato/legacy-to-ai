@@ -16,23 +16,34 @@ public record Notification(
             .readTree(body);
     if (node == null || !node.isObject()) throw new IllegalArgumentException("Invalid object");
     var allowed =
-        Set.of(
-            "event_id",
-            "tenant_id",
-            "aggregate_type",
-            "aggregate_id",
-            "aggregate_version",
-            "event_type",
-            "schema_version",
-            "occurred_at",
-            "traceparent");
+        new java.util.HashSet<>(
+            Set.of(
+                "event_id",
+                "tenant_id",
+                "aggregate_type",
+                "aggregate_id",
+                "aggregate_version",
+                "event_type",
+                "schema_version",
+                "occurred_at",
+                "traceparent"));
+    boolean v2 =
+        node.path("schema_version").isIntegralNumber()
+            && node.path("schema_version").canConvertToInt()
+            && node.path("schema_version").intValue() == 2;
+    if (v2) {
+      allowed.add("analytics");
+      allowed.add("baseline_id");
+      AnalyticsContract.validate(node);
+    }
     var fields = node.fieldNames();
     while (fields.hasNext())
       if (!allowed.contains(fields.next())) throw new IllegalArgumentException("Unknown field");
     String type = node.path("aggregate_type").asText();
     if (!Set.of("product", "order", "customer").contains(type)
         || !node.path("schema_version").isIntegralNumber()
-        || node.path("schema_version").asInt() != 1
+        || !node.path("schema_version").canConvertToInt()
+        || (!v2 && node.path("schema_version").asInt() != 1)
         || !node.path("aggregate_version").isIntegralNumber()
         || !node.path("aggregate_version").canConvertToLong()
         || node.path("aggregate_version").asLong() < 1
