@@ -8,6 +8,9 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from generation_helpers import active_generation
+
+GENERATION = active_generation()
 
 BASE = "http://127.0.0.1:18081/api/v1"
 account = json.loads(Path(".local/credentials/demo.json").read_text())["accounts"]["a.admin"]
@@ -28,7 +31,7 @@ def qdrant(operation, data, method="POST"):
     command = ['bash', 'scripts/local.sh', 'exec', '-T', 'search', 'sh', '-c',
         'curl --fail --silent --show-error -X ' + method + ' -H "api-key: $QDRANT_API_KEY" '
         '-H "Content-Type: application/json" --data-binary @- '
-        '"http://qdrant:6333/collections/legacy_bge_m3_790764_v1/points/' + operation + '"']
+        '"http://qdrant:6333/collections/' + GENERATION['collection'] + '/points/' + operation + '"']
     result = subprocess.run(command, input=json.dumps(data), text=True, capture_output=True, check=True)
     return json.loads(result.stdout)
 
@@ -48,6 +51,7 @@ def wait_hit(product):
 
 product = None
 report = {"checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          "generation": GENERATION,
           "scope": "Single corrupted synthetic point, full source-driven force backfill, actual warm BGE-M3; no SLA measurement"}
 try:
     product = source("POST", "/products", {"sku": "REPAIR-" + uuid.uuid4().hex[:16],

@@ -1,6 +1,7 @@
 package com.jasato.search;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -48,6 +49,8 @@ class IndexIntegrationTest {
   static final AtomicInteger sourceStatus = new AtomicInteger(200);
   static final AtomicInteger embeddingCalls = new AtomicInteger();
   static final AtomicInteger embeddingStatus = new AtomicInteger(200);
+  static final AtomicInteger acceptedLength = new AtomicInteger(Integer.MAX_VALUE);
+  static final AtomicReference<String> lastDocument = new AtomicReference<>();
   static final AtomicInteger sourceCalls = new AtomicInteger();
   static final AtomicReference<String> model = new AtomicReference<>();
   static final AtomicReference<String> credential = new AtomicReference<>();
@@ -97,7 +100,19 @@ class IndexIntegrationTest {
               json.writeValueAsBytes(
                   Map.of("model", "bge-m3:567m", "embeddings", List.of(vector())));
           exchange.getResponseHeaders().set("Content-Type", "application/json");
-          exchange.sendResponseHeaders(embeddingStatus.get(), body.length);
+          String input =
+              request.path("input").isTextual()
+                  ? request.path("input").asText()
+                  : request.path("input").get(0).asText();
+          lastDocument.set(input);
+          int status = embeddingStatus.get();
+          if (input.length() > acceptedLength.get()) {
+            status = 400;
+            body =
+                json.writeValueAsBytes(
+                    Map.of("error", "the input length exceeds the context length"));
+          }
+          exchange.sendResponseHeaders(status, body.length);
           exchange.getResponseBody().write(body);
           exchange.close();
         });
@@ -170,6 +185,7 @@ class IndexIntegrationTest {
     sourceStatus.set(200);
     embeddingCalls.set(0);
     embeddingStatus.set(200);
+    acceptedLength.set(Integer.MAX_VALUE);
     sourceCalls.set(0);
     sourceHook.set(() -> {});
   }
@@ -741,6 +757,8 @@ class IndexIntegrationTest {
 
   @Test
   void physicalPaginationRetainsOpaqueNumericCursorAndRestart() {
+    long startedNanos = System.nanoTime(), startedMillis = System.currentTimeMillis();
+    var tracedVectors = spy(vectors);
     vectors.initialize();
     var points = new ArrayList<Map<String, Object>>();
     for (int i = 1; i <= 101; i++)
@@ -751,18 +769,43 @@ class IndexIntegrationTest {
         .body(Map.of("points", points))
         .retrieve()
         .toBodilessEntity();
-    var reconcile = reconciliation();
+    var reconcile = new Reconciliation(db, tx, source, tracedVectors, worker, json, true);
     UUID run = reconcile.start();
     admin.update("UPDATE indexing.reconcile_runs SET phase='physical' WHERE id=?", run);
     reconcile.advance();
     assertThat(reconcile.status(run).get("phase")).isEqualTo("physical");
     assertThat(reconcile.status(run).get("point_cursor")).isNotNull();
-    var restarted = reconciliation();
+    var restarted = new Reconciliation(db, tx, source, tracedVectors, worker, json, true);
     restarted.advance();
     assertThat(restarted.status(run).get("phase")).isEqualTo("draining");
     while (restarted.repairOne()) {}
     restarted.advance();
-    assertThat(restarted.status(run).get("phase")).isEqualTo("complete");
+    var telemetry =
+        Map.of(
+            "wallElapsedMs", System.currentTimeMillis() - startedMillis,
+            "monotonicElapsedMs",
+                java.time.Duration.ofNanos(System.nanoTime() - startedNanos).toMillis(),
+            "databaseClock", db.queryForMap("SELECT now(),clock_timestamp()"),
+            "control", db.queryForList("SELECT * FROM indexing.generation_control"),
+            "dispatches",
+                mockingDetails(tracedVectors).getInvocations().stream()
+                    .collect(
+                        java.util.stream.Collectors.groupingBy(
+                            i -> i.getMethod().getName(), java.util.stream.Collectors.counting())),
+            "jobCounts",
+                db.queryForList(
+                    "SELECT status,count(*) FROM indexing.repairs WHERE run_id=? GROUP BY status",
+                    run));
+    System.out.println("physical-pagination telemetry: " + telemetry);
+    assertThat(restarted.status(run).get("phase"))
+        .as(
+            "run=%s telemetry=%s pending=%s",
+            restarted.status(run),
+            telemetry,
+            db.queryForList(
+                "SELECT point_id,status,attempts,last_error,retry_at FROM indexing.repairs WHERE run_id=? AND status<>'done'",
+                run))
+        .isEqualTo("complete");
     assertThat(vectors.scroll(null).path("points")).isEmpty();
   }
 
@@ -1331,6 +1374,230 @@ class IndexIntegrationTest {
   }
 
   @Test
+  void actualFenceWaitConsumesTransactionHttpBudgetBeforeSourceCall() throws Exception {
+    var dataSource =
+        new DriverManagerDataSource(postgres.getJdbcUrl(), "index_app", "test-only-index-password");
+    var shortTx = new IndexConfig().transactions(dataSource);
+    shortTx.setTimeout(3);
+    var shortDb = new JdbcTemplate(dataSource);
+    try (var blocker = dataSource.getConnection()) {
+      blocker.setAutoCommit(false);
+      blocker.createStatement().execute("SELECT pg_advisory_xact_lock(7410292)");
+      var release =
+          java.util.concurrent.CompletableFuture.runAsync(
+              () -> {
+                try {
+                  Thread.sleep(1200);
+                  blocker.commit();
+                } catch (Exception failed) {
+                  throw new RuntimeException(failed);
+                }
+              });
+      int before = sourceCalls.get();
+      assertThatThrownBy(
+              () ->
+                  HttpBudget.run(
+                      () ->
+                          shortTx.executeWithoutResult(
+                              status -> {
+                                MaintenanceFence.shared(shortDb);
+                                source.get(tenant, "product", id);
+                              })))
+          .isInstanceOf(org.springframework.web.client.RestClientException.class);
+      release.get(3, java.util.concurrent.TimeUnit.SECONDS);
+      assertThat(sourceCalls.get()).isEqualTo(before);
+      // A fresh normal transaction has a fresh scope after the failed one closes.
+      assertThat((Projection) tx.execute(status -> source.get(tenant, "product", id))).isNotNull();
+    }
+  }
+
+  @Test
+  void boundedGenerationUpgradeFallbackRepairCrashAndTombstoneConverge() throws Exception {
+    var base = BoundedDocumentTest.product("a".repeat(200), "x".repeat(4000));
+    projection.set(
+        new Projection(
+            tenant, "product", id, 1, false, null, base.title(), base.text(), base.facts()));
+    inventoryFixture();
+    try {
+      var service = generations(vectors);
+      var repair = reconciliation();
+      service.advance();
+      UUID candidateId = UUID.randomUUID();
+      service.submit(candidateId, new Generations.Request("rebuild", null, "v3"));
+      generationCycle(service, repair, candidateId);
+      UUID activate = UUID.randomUUID();
+      service.submit(activate, new Generations.Request("activate", candidateId, null));
+      generationCycle(service, repair, activate);
+      var g = Generation.active(db);
+      assertThat(g.template()).isEqualTo("v3");
+      var order = BoundedDocumentTest.order();
+      projection.set(
+          new Projection(
+              tenant,
+              "order",
+              id,
+              1,
+              false,
+              order.ownerId(),
+              order.title(),
+              order.text(),
+              order.facts()));
+      acceptedLength.set(
+          1000); // Actual model stand-in rejects both larger forms, only minimum fits.
+      inbox.receive(event("order", 1));
+      for (int n = 0; n < 8; n++) {
+        due();
+        worker.processOne();
+      }
+      var selected = BoundedDocument.render(projection.get(), 2);
+      assertThat(vectors.matches(g, projection.get(), selected.hash(), 2))
+          .as(
+              "v3 selected state %s point %s",
+              db.queryForList(
+                  "SELECT * FROM indexing.generation_state WHERE generation_id=?", g.id()),
+              vectors.point(g, json.valueToTree(g.pointId(projection.get()).toString())))
+          .isTrue();
+      assertThat(
+              db.queryForMap(
+                  "SELECT * FROM indexing.generation_state WHERE generation_id=? AND aggregate_type='order'",
+                  g.id()))
+          .containsEntry("document_variant", 2)
+          .containsEntry("content_hash", selected.hash())
+          .containsEntry("status", "applied");
+      assertThat(
+              db.queryForObject(
+                  "SELECT status FROM indexing.generation_state WHERE generation_id=? AND aggregate_type='order'",
+                  String.class,
+                  Generation.LEGACY_ID))
+          .isEqualTo("quarantined");
+      int before = embeddingCalls.get();
+      tx.executeWithoutResult(status -> worker.applyCurrent(g, tenant, "order", id, 1, true));
+      assertThat(embeddingCalls.get()).isEqualTo(before);
+      vectors.deletePoint(g, json.valueToTree(g.pointId(projection.get()).toString()));
+      tx.executeWithoutResult(status -> worker.applyCurrent(g, tenant, "order", id, 1, true));
+      assertThat(lastDocument.get()).isEqualTo(selected.content());
+      assertThat(vectors.matches(g, projection.get(), selected.hash(), 2)).isTrue();
+      // Payload corruption must not change the authoritative database-selected representation.
+      qhttp
+          .post()
+          .uri("/collections/" + g.collection() + "/points/payload?wait=true")
+          .body(
+              Map.of(
+                  "payload",
+                  Map.of("document_variant", 0, "content_hash", "corrupt"),
+                  "points",
+                  List.of(g.pointId(projection.get()).toString())))
+          .retrieve()
+          .toBodilessEntity();
+      assertThat(vectors.matches(g, projection.get(), selected.hash(), 2)).isFalse();
+      tx.executeWithoutResult(status -> worker.applyCurrent(g, tenant, "order", id, 1, true));
+      assertThat(lastDocument.get()).isEqualTo(selected.content());
+      assertThat(vectors.matches(g, projection.get(), selected.hash(), 2)).isTrue();
+      before = embeddingCalls.get();
+      tx.executeWithoutResult(status -> worker.applyCurrent(g, tenant, "order", id, 1, false));
+      assertThat(embeddingCalls.get()).isEqualTo(before + 1);
+      var original = projection.get();
+      projection.set(
+          new Projection(
+              tenant,
+              "order",
+              id,
+              1,
+              false,
+              original.ownerId(),
+              original.title(),
+              original.text(),
+              new Projection.Facts(
+                  1,
+                  null,
+                  new Projection.Order(
+                      "CONFIRMED",
+                      original.facts().order().total(),
+                      original.facts().order().lines()))));
+      assertThatThrownBy(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> worker.applyCurrent(g, tenant, "order", id, 1, true)))
+          .isInstanceOf(PermanentIndexException.class)
+          .hasMessageContaining("without version");
+      projection.set(original);
+      // Remote effect survives local rollback; restart repeats a deterministic bounded ladder.
+      var current = projection.get();
+      projection.set(
+          new Projection(
+              tenant,
+              "order",
+              id,
+              2,
+              false,
+              current.ownerId(),
+              current.title(),
+              current.text(),
+              current.facts()));
+      assertThatThrownBy(
+              () ->
+                  tx.executeWithoutResult(
+                      status -> {
+                        worker.applyCurrent(g, tenant, "order", id, 2, false);
+                        throw new IllegalStateException("crash before database acknowledgement");
+                      }))
+          .isInstanceOf(IllegalStateException.class);
+      assertThat(
+              db.queryForObject(
+                  "SELECT applied_version FROM indexing.generation_state WHERE generation_id=? AND aggregate_type='order'",
+                  Long.class,
+                  g.id()))
+          .isEqualTo(1);
+      tx.executeWithoutResult(status -> worker.applyCurrent(g, tenant, "order", id, 2, false));
+      var v2 = BoundedDocument.render(projection.get(), 2);
+      assertThat(vectors.matches(g, projection.get(), v2.hash(), 2)).isTrue();
+      // A broken model rejecting even the minimum never turns a valid event into quarantine.
+      var valid = projection.get();
+      projection.set(
+          new Projection(
+              tenant,
+              "order",
+              id,
+              3,
+              false,
+              valid.ownerId(),
+              valid.title(),
+              valid.text(),
+              valid.facts()));
+      acceptedLength.set(0);
+      inbox.receive(event("order", 3));
+      for (int n = 0; n < 16; n++) {
+        due();
+        worker.processOne();
+      }
+      assertThat(
+              db.queryForMap(
+                  "SELECT * FROM indexing.generation_state WHERE generation_id=? AND aggregate_type='order'",
+                  g.id()))
+          .containsEntry("status", "pending")
+          .containsEntry("applied_version", 2L);
+      acceptedLength.set(500);
+      inbox.receive(event("order", 1));
+      projection.set(new Projection(tenant, "order", id, 4, true, null, "", ""));
+      inbox.receive(event("order", 4));
+      for (int n = 0; n < 8; n++) {
+        due();
+        worker.processOne();
+      }
+      assertThat(vectors.point(g, json.valueToTree(g.pointId(current).toString()))).isNull();
+      assertThat(
+              db.queryForMap(
+                  "SELECT * FROM indexing.generation_state WHERE generation_id=? AND aggregate_type='order'",
+                  g.id()))
+          .containsEntry("deleted", true)
+          .containsEntry("document_variant", null)
+          .containsEntry("content_hash", null);
+    } finally {
+      fixture.removeContext("/internal/v1/inventory");
+    }
+  }
+
+  @Test
   void generationRebuildRetainsLiveWritesAndRollbackRevalidatesPhysicalState() throws Exception {
     inventoryFixture();
     try {
@@ -1706,7 +1973,7 @@ class IndexIntegrationTest {
     for (var request :
         List.of(
             new Generations.Request("bad", null, null),
-            new Generations.Request("rebuild", null, "v3"),
+            new Generations.Request("rebuild", null, "v999"),
             new Generations.Request("rebuild", UUID.randomUUID(), "v2"),
             new Generations.Request("activate", null, null),
             new Generations.Request("prune", id, "v2")))

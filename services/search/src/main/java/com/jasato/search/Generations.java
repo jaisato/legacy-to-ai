@@ -50,7 +50,8 @@ public class Generations {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     boolean rebuild = request.kind().equals("rebuild");
     if (rebuild
-        ? request.target() != null || !"v2".equals(request.template())
+        ? request.target() != null
+            || !Set.of("v2", "v3").contains(String.valueOf(request.template()))
         : request.target() == null || request.template() != null)
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     UUID target = rebuild ? requestId : request.target();

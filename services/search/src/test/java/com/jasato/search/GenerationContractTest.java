@@ -58,7 +58,7 @@ class GenerationContractTest {
                     id, "legacy_test", VectorIndex.MODEL, 1024, "Dot", "v2", "raw-v1", false),
             () ->
                 new Generation(
-                    id, "legacy_test", VectorIndex.MODEL, 1024, "Cosine", "v3", "raw-v1", false),
+                    id, "legacy_test", VectorIndex.MODEL, 1024, "Cosine", "v999", "raw-v1", false),
             () ->
                 new Generation(
                     id, "legacy_test", VectorIndex.MODEL, 1024, "Cosine", "v2", "other", false),

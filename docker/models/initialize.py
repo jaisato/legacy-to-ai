@@ -31,7 +31,7 @@ if current is None:
     current = model_digest()
 if current != DIGEST:
     raise SystemExit("Embedding model digest differs from the reviewed pin; refusing to serve it")
-result = request("/api/embed", {"model": MODEL, "input": "Verificación del modelo local", "keep_alive": -1}, timeout=180)
+result = request("/api/embed", {"model": MODEL, "input": "Verificación del modelo local", "keep_alive": -1, "truncate": False, "options": {"num_ctx": 8192}}, timeout=180)
 if len(result.get("embeddings", [[]])[0]) != 1024:
     raise SystemExit("Embedding model dimension mismatch")
 print("Pinned BGE-M3 manifest and 1024-dimensional real embedding verified.")

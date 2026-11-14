@@ -51,7 +51,10 @@ services:
     image: qdrant/qdrant:v1.20.0@sha256:9bfc89f9914fc14876a88c05270685921a55b8877b254a98bcc1cc2f0a424cd2
     user: '10001:10001'
     read_only: true
-    tmpfs: [/tmp, /qdrant/snapshots]
+    # Preserve the unprivileged snapshot directory owner across container restarts.
+    tmpfs:
+      - /tmp
+      - /qdrant/snapshots:uid=10001,gid=10001,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:

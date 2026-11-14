@@ -45,6 +45,10 @@ public class IndexWorker {
   }
 
   public boolean processOne() {
+    return HttpBudget.call(this::processWithinBudget);
+  }
+
+  private boolean processWithinBudget() {
     return Boolean.TRUE.equals(
         tx.execute(
             status -> {
@@ -110,6 +114,11 @@ public class IndexWorker {
 
   void applyCurrent(
       Generation g, UUID tenant, String type, UUID id, long desired, boolean inspect) {
+    HttpBudget.run(() -> applyWithinBudget(g, tenant, type, id, desired, inspect));
+  }
+
+  private void applyWithinBudget(
+      Generation g, UUID tenant, String type, UUID id, long desired, boolean inspect) {
     db.update(
         "INSERT INTO indexing.generation_state(generation_id,tenant_id,aggregate_type,aggregate_id,desired_version) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
         g.id(),
@@ -117,12 +126,13 @@ public class IndexWorker {
         type,
         id,
         desired);
-    db.queryForMap(
-        "SELECT * FROM indexing.generation_state WHERE generation_id=? AND tenant_id=? AND aggregate_type=? AND aggregate_id=? FOR UPDATE",
-        g.id(),
-        tenant,
-        type,
-        id);
+    var previous =
+        db.queryForMap(
+            "SELECT * FROM indexing.generation_state WHERE generation_id=? AND tenant_id=? AND aggregate_type=? AND aggregate_id=? FOR UPDATE",
+            g.id(),
+            tenant,
+            type,
+            id);
     Projection projection = type.equals("customer") ? null : source.get(tenant, type, id);
     if (projection != null
         && (!projection.tenantId().equals(tenant)
@@ -142,13 +152,46 @@ public class IndexWorker {
             applied);
     if (advanced > 0) Generation.desire(db, tenant, type, id, applied);
     String hash = null;
+    Integer variant = null;
     if (!deleted) {
-      String content = g.document(projection);
-      if (content.length() > 16000)
-        throw new PermanentIndexException("Projection exceeds embedding bound");
-      hash = Hashes.sha256(content);
-      if (!inspect || !vectors.matches(g, projection, hash))
-        vectors.upsert(g, projection, embeddings.embed(content));
+      if (g.template().equals("v3")) {
+        // The nested model budget includes all manifest checks/variants. The shared 30s
+        // full-response HTTP deadline also covers source and physical repair/write/delete;
+        // the 45s database transaction retains time for SQL and acknowledgement.
+        long deadline =
+            HttpBudget.deadline(System.nanoTime() + java.time.Duration.ofSeconds(15).toNanos());
+        Integer stored = (Integer) previous.get("document_variant");
+        boolean same =
+            ((Number) previous.get("applied_version")).longValue() == applied && stored != null;
+        BoundedDocument document = BoundedDocument.render(projection, same ? stored : 0);
+        if (same && !document.hash().equals(previous.get("content_hash")))
+          throw new PermanentIndexException("Source changed without version change");
+        if (!inspect
+            || !same
+            || !vectors.matches(g, projection, document.hash(), document.variant())) {
+          for (int attempt = document.variant(); ; attempt++) {
+            document = BoundedDocument.render(projection, attempt);
+            try {
+              float[] vector =
+                  embeddings instanceof VerifiedEmbeddings verified
+                      ? verified.embedDocument(document.content(), deadline)
+                      : embeddings.embed(document.content());
+              vectors.upsert(g, projection, vector, document);
+              break;
+            } catch (VerifiedEmbeddings.ContextTooLong length) {
+              if (same || attempt == 2)
+                throw new IllegalStateException("Pinned model rejected bounded document", length);
+            }
+          }
+        }
+        hash = document.hash();
+        variant = document.variant();
+      } else {
+        String content = g.document(projection);
+        hash = Hashes.sha256(content);
+        if (!inspect || !vectors.matches(g, projection, hash))
+          vectors.upsert(g, projection, embeddings.embed(content));
+      }
     }
     // Versioned IDs make late remote writes harmless to newer points; source-side
     // validation
@@ -156,11 +199,12 @@ public class IndexWorker {
     // versions.
     vectors.deleteThrough(g, tenant, type, id, applied, deleted);
     db.update(
-        "UPDATE indexing.generation_state SET applied_version=?,desired_version=greatest(desired_version,?),deleted=?,content_hash=?,attempts=0,status='applied',last_error=NULL,updated_at=now() WHERE generation_id=? AND tenant_id=? AND aggregate_type=? AND aggregate_id=?",
+        "UPDATE indexing.generation_state SET applied_version=?,desired_version=greatest(desired_version,?),deleted=?,content_hash=?,document_variant=?,attempts=0,status='applied',last_error=NULL,updated_at=now() WHERE generation_id=? AND tenant_id=? AND aggregate_type=? AND aggregate_id=?",
         applied,
         applied,
         deleted,
         hash,
+        variant,
         g.id(),
         tenant,
         type,

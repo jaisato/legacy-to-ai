@@ -157,6 +157,18 @@ public class VectorIndex {
   }
 
   public void upsert(Generation g, Projection p, float[] vector) {
+    if (g.template().equals("v3"))
+      throw new IllegalArgumentException("Explicit selected v3 document required");
+    upsert(g, p, vector, new BoundedDocument(-1, g.document(p)));
+  }
+
+  public void upsert(Generation g, Projection p, float[] vector, BoundedDocument document) {
+    BoundedDocument expected =
+        g.template().equals("v3")
+            ? BoundedDocument.render(p, document.variant())
+            : new BoundedDocument(-1, g.document(p));
+    if (!expected.equals(document))
+      throw new PermanentIndexException("Selected document identity mismatch");
     validateVector(vector);
     Map<String, Object> payload =
         Map.of(
@@ -171,11 +183,15 @@ public class VectorIndex {
             "model_revision",
             g.model(),
             "content_hash",
-            Hashes.sha256(g.document(p)),
+            document.hash(),
             "template_revision",
             g.template(),
             "owner_id",
             p.ownerId() == null ? "public" : p.ownerId().toString());
+    if (g.template().equals("v3")) {
+      payload = new HashMap<>(payload);
+      payload.put("document_variant", document.variant());
+    }
     completed(
         client
             .put()
@@ -221,6 +237,10 @@ public class VectorIndex {
   }
 
   public boolean matches(Generation g, Projection p, String hash) {
+    return matches(g, p, hash, null);
+  }
+
+  public boolean matches(Generation g, Projection p, String hash, Integer variant) {
     var point = point(g, new com.fasterxml.jackson.databind.node.TextNode(g.pointId(p).toString()));
     if (point == null) return false;
     var payload = point.path("payload");
@@ -232,6 +252,10 @@ public class VectorIndex {
         && payload.path("model_revision").asText().equals(g.model())
         && payload.path("template_revision").asText().equals(g.template())
         && payload.path("content_hash").asText().equals(hash)
+        && (!g.template().equals("v3")
+            || (variant != null
+                && payload.path("document_variant").isIntegralNumber()
+                && payload.path("document_variant").intValue() == variant))
         && payload
             .path("owner_id")
             .asText()
