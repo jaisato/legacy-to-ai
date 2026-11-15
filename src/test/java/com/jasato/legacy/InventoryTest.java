@@ -26,6 +26,11 @@ class InventoryTest extends CommerceTestSupport {
 
   @Test
   void immutablePagesSurviveNewRandomIdsAndDeletesAndRetry() throws Exception {
+    // More than one page in this tenant makes the pagination regression deterministic,
+    // regardless of test execution order or randomly generated tenant identifiers.
+    jdbc.update(
+        "INSERT INTO commerce.customers(id,tenant_id,name,email,version) SELECT gen_random_uuid(),?,'pagination filler','pagination@example.test',1 FROM generate_series(1,201)",
+        tenant);
     var product = product(3);
     UUID run = UUID.randomUUID();
     String path = "/internal/v1/inventory/" + run;
@@ -73,8 +78,22 @@ class InventoryTest extends CommerceTestSupport {
     assertThat(items).noneMatch(i -> i.path("aggregate_id").asText().equals(behind.toString()));
     String freshPath = "/internal/v1/inventory/" + UUID.randomUUID();
     call(put(freshPath), ADMIN_TOKEN, null, null, 200);
-    var fresh =
-        call(get(freshPath).param("limit", "200"), ADMIN_TOKEN, null, null, 200).path("items");
+    var fresh = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+    long freshCursor = 0;
+    while (true) {
+      var page =
+          call(
+                  get(freshPath).param("after", Long.toString(freshCursor)).param("limit", "200"),
+                  ADMIN_TOKEN,
+                  null,
+                  null,
+                  200)
+              .path("items");
+      if (page.isEmpty()) break;
+      page.forEach(fresh::add);
+      freshCursor = page.get(page.size() - 1).path("position").asLong();
+    }
+    assertThat(fresh.size()).isGreaterThan(200);
     assertThat(fresh).anyMatch(i -> i.path("aggregate_id").asText().equals(behind.toString()));
     assertThat(fresh)
         .anyMatch(i -> i.path("aggregate_id").asText().equals(later.path("id").asText()));

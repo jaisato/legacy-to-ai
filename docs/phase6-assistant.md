@@ -150,3 +150,11 @@ text, session/CSRF boundaries, read-only tool capabilities, model isolation and
 explicit unavailable states. No unresolved phase-6 functional review findings.
 Phase-8 multilingual corpus, quality scores, sustained load and the previously
 recorded embedding latency issue remain outside this functional acceptance.
+
+Publication review found a pre-existing inventory-test assumption in CI run
+`43720790575`: the test searched only the first 200 rows of a new snapshot. Added
+fixtures made that assertion depend on random tenant IDs/test ordering. A local
+regression with 201 customers in the target tenant reproduced the failure; the
+assertion now reads every cursor page. The failure log is preserved. CI cleanup
+also skips Compose when setup failed before `.env.local` existed, avoiding a
+secondary cleanup error. No production inventory behavior was changed.
