@@ -38,3 +38,8 @@ index:
 
 analytics:
   admin-token: ${ANALYTICS_ADMIN_TOKEN:}
+
+assistant:
+  model-base-url: ${ASSISTANT_MODEL_BASE_URL:}
+  model: ${ASSISTANT_MODEL:}
+  model-api-key: ${ASSISTANT_MODEL_API_KEY:local}
