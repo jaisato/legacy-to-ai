@@ -20,7 +20,7 @@ def call(path, body=None, account="a.customer", mcp=False):
     req = urllib.request.Request(BASE + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=90) as response:
-            return json.load(response)
+            return None if response.status == 202 else json.load(response)
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"Native API HTTP {error.code} for {path}") from None
 
@@ -48,9 +48,17 @@ try:
     assert initialized["result"]["protocolVersion"] == "2025-06-18"
     tools = call("/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, mcp=True)
     assert {tool["name"] for tool in tools["result"]["tools"]} == {"search_products", "get_product", "get_order", "list_my_orders"}
+    call("/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"}, mcp=True)
     products = call("/products")
     assert products, "Seed a synthetic catalog before this check"
     product = products[0]
+    invocation = {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_product", "arguments": {"id": product["id"]}}}
+    tool_result = call("/mcp", invocation, mcp=True)["result"]
+    assert not tool_result["isError"]
+    assert json.loads(tool_result["content"][0]["text"])["id"] == product["id"]
+    assert call("/mcp", invocation, "b.customer", mcp=True)["result"]["isError"]
+    forbidden = {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "delete_product", "arguments": {"id": product["id"]}}}
+    assert call("/mcp", forbidden, mcp=True)["error"]["code"] == -32602
     ask("Consulta el precio y las existencias del producto " + product["id"], "answered")
     ask("Consulta el producto " + product["id"], "abstained", "b.customer")
     orders = call("/orders")

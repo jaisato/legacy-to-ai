@@ -28,7 +28,7 @@ versions and has `Cache-Control: no-store`.
 Protocol reference: https://modelcontextprotocol.io/specification/2025-06-18/basic/transports
 Tool reference: https://modelcontextprotocol.io/specification/2025-06-18/server/tools
 
-The assistant, UI and native generation feature PRs are pending.
+The assistant and native UI are described below; features are published in separate PRs.
 
 Feature 1 review: checked the capability allowlist, shared authorization, revocation,
 current-source hydration, JSON-RPC error handling, Origin rejection and input bounds.
@@ -73,8 +73,7 @@ Feature 2 review checked prompt-injection boundaries, invented IDs, ownership,
 revocation during inference, source changes between requests, concurrency release,
 model failure and oversized responses. Local clean verify: 67 tests, zero failures,
 one opt-in CDC skip; the unchanged 85% branch coverage gate passed. Deterministic
-HTTP tests exercise Spring AI against the same chat-completions wire shape. Real
-local model and browser verification follow in feature 3.
+HTTP tests exercise Spring AI against the same chat-completions wire shape. Native model and browser verification are recorded in feature 3 below.
 
 ## Native UI and generation
 
@@ -102,7 +101,13 @@ The selected 7B model uses Apache 2.0, unlike Qwen2.5 3B's research license.
 References: https://ollama.com/library/qwen2.5:7b and
 https://docs.ollama.com/api/openai-compatibility.
 
-Run `make renew-demo test-real-assistant` for native functional checks. This reads
+Run `make renew-demo assistant-demo-order test-real-assistant` for native functional checks.
+The optional `assistant-demo-order` fixture creates and immediately cancels one
+order for the original synthetic customer when they have no orders, restoring
+stock. It uses the demo administrator only to locate that synthetic customer and
+the operator to cancel; neither credential enters the assistant or model. The
+cancelled order and its outbox events are retained. Subsequent fixture runs write
+nothing when a customer order already exists. This reads
 the synthetic demo catalog and orders without commerce mutations and preserves
 separate timestamped reports, including failures, under `.local/phase6-evidence`.
 Optional browser verification uses `scripts/test-assistant-browser.cjs` with an
@@ -112,3 +117,36 @@ The scripts cover the real model and MCP alongside fresh source references, tena
 isolation, unsupported questions, mutation abstention and synchronization. These
 checks do not substitute for the frozen multilingual corpus or sustained load in
 phase 8.
+
+## Feature 3 verification and review
+
+Local source verification passed 69 tests (one opt-in CDC skip), with 93.13%
+branch coverage against the unchanged 85% gate. The first full search run passed
+84 of 85 tests; the new visibility fixture alone failed because it lacked the
+active Qdrant alias. After creating that alias in the fixture, its real
+PostgreSQL/Qdrant test passed. The failed log and reports are retained; CI runs
+the full 85-test search suite on the publication commit.
+
+Native report `native-20261115T134426Z.json` passed eight real-model questions:
+product price/stock, cross-tenant product denial, own orders, own order status,
+cross-tenant order denial, unrelated knowledge abstention, mutation abstention
+and semantic product discovery. Every returned ID/version and transactional fact
+was compared with its authorized REST source. MCP initialization, discovery,
+read invocation, cross-tenant denial and unknown mutation rejection also passed.
+Observed question durations were 1.68–8.61 seconds in this functional run; these
+are not a load test or an accepted latency SLA. Earlier passing product-only
+runs (including longer durations) remain in the evidence directory.
+
+The first browser attempt reached the assistant but stopped because the demo
+customer had no orders. A synthetic order was then created and cancelled, with
+stock restored, and the browser run passed login, assistant submission, cited
+order navigation, synchronization and mutation abstention without page errors.
+The initial missing-fixture log is preserved. Browser screenshots and reports
+are private local evaluation artifacts, not execution-image dependencies.
+
+Review covered source authorization before/after metadata reads, active-generation
+fencing, absence of global/error metadata disclosure, escaping untrusted source
+text, session/CSRF boundaries, read-only tool capabilities, model isolation and
+explicit unavailable states. No unresolved phase-6 functional review findings.
+Phase-8 multilingual corpus, quality scores, sustained load and the previously
+recorded embedding latency issue remain outside this functional acceptance.

@@ -93,3 +93,7 @@ assistant-up: bootstrap
 	$(COMPOSE) up --build --wait app
 test-real-assistant:
 	python3 scripts/test-real-assistant.py
+
+.PHONY: assistant-demo-order
+assistant-demo-order:
+	python3 scripts/seed-assistant-demo.py
