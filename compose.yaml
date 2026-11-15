@@ -18,6 +18,9 @@ services:
       INDEX_ADMIN_TOKEN: ${INDEX_ADMIN_TOKEN:?Run make bootstrap}
       INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?Run make bootstrap}
       SEARCH_BASE_URL: http://search:8081
+      ASSISTANT_MODEL_BASE_URL: ${ASSISTANT_MODEL_BASE_URL:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
+      ASSISTANT_MODEL_API_KEY: ${ASSISTANT_MODEL_API_KEY:-local}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
     restart: unless-stopped
     depends_on:

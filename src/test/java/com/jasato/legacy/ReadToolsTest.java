@@ -103,6 +103,12 @@ class ReadToolsTest extends CommerceTestSupport {
 
   @Test
   void boundedAndMalformedMessages() throws Exception {
+    call(
+        post("/api/v1/mcp").header("Accept", "application/json,text/event-stream"),
+        owner,
+        request("ping", Map.of()),
+        null,
+        400);
     call(endpoint(), owner, Map.of("padding", "x".repeat(16384)), null, 413);
     for (String body : List.of("{", "", "{} {}")) {
       var response =

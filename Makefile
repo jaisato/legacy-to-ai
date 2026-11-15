@@ -7,12 +7,12 @@ local-core-up: bootstrap
 	$(COMPOSE) up --build --wait --wait-timeout 300
 	$(COMPOSE) run --rm --no-deps connector-init
 local-up: local-core-up
-	$(COMPOSE) --profile search --profile analytics up --build --wait --wait-timeout 1800
+	$(COMPOSE) --profile search --profile analytics --profile assistant up --build --wait --wait-timeout 1800
 	$(MAKE) generation-upgrade
 local-check:
 	bash scripts/local-check.sh
 local-down:
-	$(COMPOSE) --profile search --profile analytics down
+	$(COMPOSE) --profile search --profile analytics --profile assistant down
 test: test-generation-cli
 	bash scripts/test.sh
 .PHONY: seed format
@@ -65,6 +65,7 @@ test-real-bounds:
 test-generation-cli:
 	python3 scripts/test-generation-cli.py
 	python3 scripts/test-bounds-harness.py
+	python3 scripts/test-generation-init.py
 
 .PHONY: analytics-baseline analytics-baseline-status
 analytics-baseline:
@@ -85,3 +86,14 @@ analytics-reconcile:
 	python3 scripts/analytics-reconcile.py
 test-lake:
 	bash scripts/test-lake.sh
+
+.PHONY: assistant-up test-real-assistant
+assistant-up: bootstrap
+	$(COMPOSE) --profile assistant up --wait --wait-timeout 1800 generation generation-init
+	$(COMPOSE) up --build --wait app
+test-real-assistant:
+	python3 scripts/test-real-assistant.py
+
+.PHONY: assistant-demo-order
+assistant-demo-order:
+	python3 scripts/seed-assistant-demo.py

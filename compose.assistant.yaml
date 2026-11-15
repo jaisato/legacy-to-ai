@@ -1,0 +1,62 @@
+# Native local generation is isolated from BGE-M3 and has no source credentials.
+services:
+  app:
+    environment:
+      ASSISTANT_MODEL_BASE_URL: ${ASSISTANT_MODEL_BASE_URL:-http://generation:11434}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-qwen2.5:7b}
+      ASSISTANT_MODEL_API_KEY: ${ASSISTANT_MODEL_API_KEY:-local}
+  generation-volume-init:
+    profiles: [assistant]
+    image: python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+    user: '0:0'
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    entrypoint: [chown, '10001:10001', /models]
+    volumes: [generation-models:/models]
+  generation:
+    profiles: [assistant]
+    image: ollama/ollama:0.32.6@sha256:b88c73ace3e115f8ec53dc8761ae1c0aabfa675406e3681786b98757ce050f42
+    user: '10001:10001'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOME: /models
+      OLLAMA_MODELS: /models/models
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_MAX_LOADED_MODELS: '1'
+      OLLAMA_NUM_PARALLEL: '1'
+      OLLAMA_MAX_QUEUE: '2'
+      OLLAMA_KEEP_ALIVE: '-1'
+      OLLAMA_CONTEXT_LENGTH: '4096'
+    volumes: [generation-models:/models]
+    mem_limit: 8g
+    cpus: 6
+    restart: unless-stopped
+    depends_on:
+      generation-volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  generation-init:
+    profiles: [assistant]
+    image: python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    entrypoint: [python, /initialize.py]
+    volumes: [./docker/models/generation.py:/initialize.py:ro]
+    depends_on:
+      generation:
+        condition: service_healthy
+volumes:
+  generation-models:

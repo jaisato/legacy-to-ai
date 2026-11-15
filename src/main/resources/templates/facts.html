@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org"><body><div th:fragment="facts(data)">
+<dl>
+<th:block th:if="${data.has('name')}"><dt>Nombre</dt><dd th:text="${data.path('name').asText()}"></dd></th:block>
+<th:block th:if="${data.has('description')}"><dt>Descripción</dt><dd th:text="${data.path('description').asText()}"></dd></th:block>
+<th:block th:if="${data.has('sku')}"><dt>Referencia de catálogo</dt><dd th:text="${data.path('sku').asText()}"></dd></th:block>
+<th:block th:if="${data.has('price')}"><dt>Precio (EUR)</dt><dd th:text="${#numbers.formatDecimal(data.path('price').decimalValue(),1,'POINT',2,'COMMA')}"></dd></th:block>
+<th:block th:if="${data.has('stock')}"><dt>Existencias</dt><dd th:text="${data.path('stock').asText()}"></dd></th:block>
+<th:block th:if="${data.has('status')}"><dt>Estado</dt><dd th:switch="${data.path('status').asText()}"><span th:case="'CREATED'">Creado</span><span th:case="'CONFIRMED'">Confirmado</span><span th:case="'SHIPPED'">Enviado</span><span th:case="'DELIVERED'">Entregado</span><span th:case="'CANCELLED'">Cancelado</span></dd></th:block>
+<th:block th:if="${data.has('total')}"><dt>Total (EUR)</dt><dd th:text="${#numbers.formatDecimal(data.path('total').decimalValue(),1,'POINT',2,'COMMA')}"></dd></th:block>
+<th:block th:if="${data.has('version')}"><dt>Versión</dt><dd th:text="${data.path('version').asText()}"></dd></th:block>
+</dl><table th:if="${data.has('lines')}"><caption>Productos del pedido · precios de compra</caption><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio unitario (EUR)</th></tr></thead><tbody><tr th:each="line:${data.path('lines')}"><td th:text="${line.path('productName').asText()}"></td><td th:text="${line.path('quantity').asText()}"></td><td th:text="${#numbers.formatDecimal(line.path('unitPrice').decimalValue(),1,'POINT',2,'COMMA')}"></td></tr></tbody></table>
+</div></body></html>

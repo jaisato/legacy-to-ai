@@ -55,6 +55,7 @@ public class McpController {
         || !body.path("method").isTextual())
       return rpc(null, "error", Map.of("code", -32600, "message", "Invalid request"));
     String method = body.path("method").asText();
+    if (version == null && !method.equals("initialize")) return ResponseEntity.badRequest().build();
     if (id.isMissingNode()) {
       if (method.equals("notifications/initialized") || method.equals("notifications/cancelled"))
         return ResponseEntity.accepted().build();

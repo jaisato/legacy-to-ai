@@ -24,6 +24,18 @@ public class SearchController {
     return search.search(actor, q, limit);
   }
 
+  @GetMapping("/api/v1/synchronization/{type}/{id}")
+  @ResponseBody
+  public org.springframework.http.ResponseEntity<SourceSearchService.Synchronization>
+      synchronization(
+          @AuthenticationPrincipal Actor actor,
+          @PathVariable String type,
+          @PathVariable java.util.UUID id) {
+    return org.springframework.http.ResponseEntity.ok()
+        .cacheControl(org.springframework.http.CacheControl.noStore())
+        .body(search.synchronization(actor, type, id));
+  }
+
   @GetMapping("/shop/search")
   public String shop(@AuthenticationPrincipal Actor actor, @RequestParam String q, Model model) {
     model.addAttribute("query", q);

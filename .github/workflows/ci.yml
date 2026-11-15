@@ -15,7 +15,7 @@ jobs:
       - run: python3 scripts/test-cdc-register.py
       - run: make local-core-up local-check
       - if: always()
-        run: bash scripts/local.sh down
+        run: if test -f .env.local; then bash scripts/local.sh down; fi
   cdc:
     runs-on: ubuntu-latest
     timeout-minutes: 20
