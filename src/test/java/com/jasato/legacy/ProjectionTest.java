@@ -37,6 +37,15 @@ class ProjectionTest extends CommerceTestSupport {
             exchange.getResponseBody().write(bytes);
             exchange.close();
           });
+      server.createContext(
+          "/internal/v1/visibility",
+          exchange -> {
+            duringRequest.get().run();
+            byte[] bytes = response.get().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+          });
       server.start();
     } catch (java.io.IOException e) {
       throw new ExceptionInInitializerError(e);
@@ -72,6 +81,49 @@ class ProjectionTest extends CommerceTestSupport {
 
   void candidates(Object... values) throws Exception {
     response.set(mapper.writeValueAsString(values));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  com.jasato.legacy.projection.SourceSearchService sourceSearch;
+
+  @Test
+  void synchronizationIsScopedAndReauthorizesAfterWait() throws Exception {
+    var product = product(2);
+    UUID id = UUID.fromString(product.path("id").asText());
+    var actor = tokens.authenticate(owner).orElseThrow();
+    response.set("{\"status\":\"applied\",\"desired_version\":1,\"applied_version\":1}");
+    assertThat(sourceSearch.synchronization(actor, "product", id).sourceVersion()).isEqualTo(1);
+    call(get("/api/v1/synchronization/product/" + id), owner, null, null, 200);
+    var order =
+        call(post("/api/v1/orders"), owner, orderBody(customer, id.toString(), 1), "new", 200);
+    var orderId = UUID.fromString(order.path("id").asText());
+    assertThat(sourceSearch.synchronization(actor, "order", orderId).sourceVersion()).isEqualTo(1);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                sourceSearch.synchronization(
+                    tokens.authenticate(stranger).orElseThrow(), "order", orderId))
+        .isInstanceOf(com.jasato.legacy.domain.DomainException.class);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> sourceSearch.synchronization(actor, "customer", id))
+        .isInstanceOf(com.jasato.legacy.domain.DomainException.class);
+    for (String invalid :
+        List.of(
+            "null",
+            "{}",
+            "{\"status\":\"applied\",\"desired_version\":-1,\"applied_version\":0}",
+            "{\"status\":\"pending\",\"desired_version\":1,\"applied_version\":-1}",
+            "bad json")) {
+      response.set(invalid);
+      org.assertj.core.api.Assertions.assertThatThrownBy(
+              () -> sourceSearch.synchronization(actor, "product", id))
+          .isInstanceOf(com.jasato.legacy.domain.DomainException.class);
+    }
+    response.set("{\"status\":\"pending\",\"desired_version\":1,\"applied_version\":0}");
+    duringRequest.set(
+        () -> jdbc.update("UPDATE commerce.users SET is_active=false WHERE id=?", actor.id()));
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> sourceSearch.synchronization(actor, "product", id))
+        .isInstanceOf(com.jasato.legacy.domain.DomainException.class);
   }
 
   @Test

@@ -119,6 +119,54 @@ public class SourceSearchService {
     }
   }
 
+  public record Synchronization(
+      long sourceVersion, long desiredVersion, long appliedVersion, String status) {}
+
+  public Synchronization synchronization(Actor original, String type, UUID id) {
+    if (!Set.of("product", "order").contains(type))
+      throw new DomainException(400, "Invalid entity type");
+    // Authorize before touching internal metadata and again after the network wait.
+    if (type.equals("product")) catalog.product(original, id);
+    else orders.order(original, id);
+    if (token.length() < 32) throw unavailable();
+    try {
+      var request =
+          HttpRequest.newBuilder(
+                  endpoint.resolve(
+                      "/internal/v1/visibility/" + original.tenantId() + "/" + type + "/" + id))
+              .timeout(Duration.ofSeconds(5))
+              .header("Authorization", "Bearer " + token)
+              .GET()
+              .build();
+      var response = client.send(request, ignored -> new LimitedBody());
+      if (response.statusCode() != 200) throw unavailable();
+      com.fasterxml.jackson.databind.JsonNode body =
+          mapper
+              .reader()
+              .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+              .readTree(response.body());
+      if (body == null) throw unavailable();
+      String status = body.path("status").asText();
+      long desired = body.path("desired_version").asLong(-1),
+          applied = body.path("applied_version").asLong(-1);
+      if (!Set.of("not_observed", "pending", "applied", "quarantined").contains(status)
+          || desired < 0
+          || applied < 0) throw unavailable();
+      Actor actor =
+          identities
+              .findActive(original.id())
+              .orElseThrow(() -> new DomainException(401, "Invalid credentials"));
+      var row = type.equals("product") ? catalog.product(actor, id) : orders.order(actor, id);
+      return new Synchronization(
+          ((Number) row.get("version")).longValue(), desired, applied, status);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw unavailable();
+    } catch (IOException | IllegalArgumentException failure) {
+      throw unavailable();
+    }
+  }
+
   private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
     private final HttpResponse.BodySubscriber<byte[]> delegate =
         HttpResponse.BodySubscribers.ofByteArray();

@@ -9,10 +9,16 @@ embeddings. Its integration and release evidence is tracked in the
 [phase 3 handoff](docs/phase3-handoff.md); the presence of these components does
 not establish the phase 8 acceptance targets. Phase 4 adds index repair/rebuild;
 phase 5 adds typed analytical events, durable Go ingestion, Dagster, Polaris,
-S3/Iceberg and independent DuckDB queries. The assistant and remote deployment
-remain subsequent phases. See the
+S3/Iceberg and independent DuckDB queries. Phase 6 adds a source-grounded
+assistant, read-only MCP tools and a Spanish UI with entity synchronization status.
+Remote deployment remains a subsequent phase. See the
 [approved plan](docs/plan.md), [domain/API contract](docs/domain.md) and
 [CDC operations](docs/cdc.md).
+
+Assistant usage and verification: [phase 6 runbook](docs/phase6-assistant.md).
+The local generation model downloads approximately 4.7 GB once and has an 8 GiB
+container memory limit, in addition to the existing stack. It runs separately from
+BGE-M3. The assistant is available at `/shop/assistant` after login.
 
 ## Native Docker
 

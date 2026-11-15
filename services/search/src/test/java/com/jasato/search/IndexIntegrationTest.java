@@ -238,6 +238,36 @@ class IndexIntegrationTest {
   }
 
   @Test
+  void visibilityUsesActiveGenerationAndTenantScope() throws Exception {
+    vectors.switchAlias(null, Generation.LEGACY);
+    var controller = new VisibilityController(generations(vectors), db, TOKEN);
+    assertThat(controller.status("Bearer " + TOKEN, tenant, "product", id).get("status"))
+        .isEqualTo("not_observed");
+    inbox.receive(event("product", 1));
+    assertThat(controller.status("Bearer " + TOKEN, tenant, "product", id).get("status"))
+        .isEqualTo("pending");
+    worker.processOne();
+    assertThat(controller.status("Bearer " + TOKEN, tenant, "product", id).get("applied_version"))
+        .isEqualTo(1L);
+    assertThat(controller.status("Bearer " + TOKEN, UUID.randomUUID(), "product", id).get("status"))
+        .isEqualTo("not_observed");
+    assertThatThrownBy(() -> controller.status("Bearer bad", tenant, "product", id))
+        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    assertThatThrownBy(() -> controller.status("Bearer " + TOKEN, tenant, "customer", id))
+        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    assertThat(controller.unavailable(new IllegalStateException()).getStatusCode().value())
+        .isEqualTo(503);
+    assertThat(
+            controller
+                .unavailable(
+                    new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST))
+                .getStatusCode()
+                .value())
+        .isEqualTo(400);
+  }
+
+  @Test
   void durableReceiptDuplicateOutOfOrderAndDelete() throws Exception {
     var first = event("product", 1);
     inbox.receive(first);

@@ -24,6 +24,63 @@ class AssistantTest extends CommerceTestSupport {
   }
 
   @Test
+  void browserUsesSessionCsrfAndEscapesUntrustedEvidence() throws Exception {
+    var body = new HashMap<String, Object>(productBody(2));
+    body.put("name", "<script>alert(1)</script>");
+    var product = call(post("/api/v1/products"), admin, body, "browser", 200);
+    String id = product.path("id").asText();
+    plan("get_product", Map.of("id", id));
+    var user =
+        org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+            .user(tokens.authenticate(owner).orElseThrow());
+    mvc.perform(get("/shop/assistant").with(user))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+    mvc.perform(post("/shop/assistant").with(user).param("question", id))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                .isForbidden());
+    var page =
+        mvc.perform(
+                post("/shop/assistant")
+                    .with(user)
+                    .with(
+                        org.springframework.security.test.web.servlet.request
+                            .SecurityMockMvcRequestPostProcessors.csrf())
+                    .param("question", id))
+            .andReturn()
+            .getResponse();
+    assertThat(page.getStatus()).isEqualTo(200);
+    assertThat(page.getContentAsString())
+        .contains("&lt;script&gt;", "/shop/evidence/product/" + id)
+        .doesNotContain("<script>");
+    when(search.synchronization(any(), eq("product"), any()))
+        .thenReturn(
+            new com.jasato.legacy.projection.SourceSearchService.Synchronization(
+                1, 1, 1, "applied"));
+    mvc.perform(get("/shop/evidence/product/" + id).with(user))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+    when(search.synchronization(any(), eq("product"), any()))
+        .thenThrow(new com.jasato.legacy.domain.DomainException(503, "unavailable"));
+    var unavailable =
+        mvc.perform(get("/shop/evidence/product/" + id).with(user)).andReturn().getResponse();
+    assertThat(unavailable.getContentAsString())
+        .contains("Los datos de la fuente siguen disponibles");
+    mvc.perform(get("/shop/evidence/customer/" + id).with(user))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                .isBadRequest());
+    var foreign =
+        org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+            .user(tokens.authenticate(otherTenant).orElseThrow());
+    mvc.perform(get("/shop/evidence/product/" + id).with(foreign))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                .isNotFound());
+  }
+
+  @Test
   void semanticEvidenceAndOutage() throws Exception {
     var id = UUID.randomUUID();
     var projection =

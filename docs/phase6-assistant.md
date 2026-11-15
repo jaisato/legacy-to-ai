@@ -75,3 +75,40 @@ model failure and oversized responses. Local clean verify: 67 tests, zero failur
 one opt-in CDC skip; the unchanged 85% branch coverage gate passed. Deterministic
 HTTP tests exercise Spring AI against the same chat-completions wire shape. Real
 local model and browser verification follow in feature 3.
+
+## Native UI and generation
+
+`make local-up` now includes the `assistant` profile. `make assistant-up` adds
+just local generation and rebuilds the app on an already-running core stack.
+The Spanish browser entry is `/shop/assistant`; normal login and CSRF protection
+apply. References open `/shop/evidence/{type}/{id}` with fresh source permissions,
+readable facts and per-entity index metadata. Search results also link there.
+`GET /api/v1/synchronization/{type}/{id}` exposes the same metadata to Bearer
+clients, with no-store caching. Internal metadata requires the search service token
+and uses the active generation under its existing read fence. Error details and
+other entities' metadata are not exposed. Applied state describes worker records,
+not an independent physical Qdrant probe.
+
+Local generation uses a separate Ollama 0.32.6 container and model volume, no
+published port, no source credentials, UID 10001, 8 GiB limit, six CPUs, one loaded
+model, one parallel inference and a queue of two. BGE-M3 retains its own container
+and volume. Qwen2.5 7B Q4_K_M is pinned to manifest
+`845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e`;
+its approximately 4.7 GB download is persistent. Bootstrap checks the manifest
+and performs real JSON generation. The application trusts this operator-controlled
+local model server after bootstrap; it is not continuous cryptographic attestation.
+The 4,096-token context and 256-token generation cap suit single-question routing.
+The selected 7B model uses Apache 2.0, unlike Qwen2.5 3B's research license.
+References: https://ollama.com/library/qwen2.5:7b and
+https://docs.ollama.com/api/openai-compatibility.
+
+Run `make renew-demo test-real-assistant` for native functional checks. This reads
+the synthetic demo catalog and orders without commerce mutations and preserves
+separate timestamped reports, including failures, under `.local/phase6-evidence`.
+Optional browser verification uses `scripts/test-assistant-browser.cjs` with an
+installed Playwright supplied through `PLAYWRIGHT_MODULE`; no browser or evaluation
+dependency enters the execution image. The customer fixture must have an order.
+The scripts cover the real model and MCP alongside fresh source references, tenant
+isolation, unsupported questions, mutation abstention and synchronization. These
+checks do not substitute for the frozen multilingual corpus or sustained load in
+phase 8.
