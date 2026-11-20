@@ -7,16 +7,20 @@ final class MaintenanceFence {
   private MaintenanceFence() {}
 
   static void shared(JdbcTemplate db) {
-    db.execute("SELECT pg_advisory_xact_lock_shared(7410292)");
+    lockShared(db);
     open(db);
   }
 
   static void recovery(JdbcTemplate db, java.util.UUID generation) {
-    db.execute("SELECT pg_advisory_xact_lock_shared(7410292)");
+    lockShared(db);
     if (Boolean.TRUE.equals(
             db.queryForObject("SELECT gated FROM indexing.generation_control", Boolean.class))
         && !recovering(db, generation))
       throw new IllegalStateException("Generation transition pending");
+  }
+
+  static void lockShared(JdbcTemplate db) {
+    db.execute("SELECT pg_advisory_xact_lock_shared(7410292)");
   }
 
   static boolean recovering(JdbcTemplate db, java.util.UUID generation) {

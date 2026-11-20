@@ -26,12 +26,26 @@ cardinality, with its full embedding and analytical benchmark still pending.
 
 `make eval-load` submits 5 synthetic product writes/s for 30 minutes.
 `make eval-load LOAD_ARGS='--rate 20 --seconds 300'` runs the spike.
-`make chaos` adds a five-minute search service outage with automatic restart
-and a timed drain. These commands use the local synthetic project. They verify
-each confirmed event's persisted index and Iceberg publication acknowledgements
-and delete fixtures on exit. Historical event and tombstone records remain.
-Run the nominal load, spike and outage separately. Leave adequate room for
-backlog and drain. Use a short run first when diagnosing an unexpected p95.
+`make chaos` stops search for five minutes and keeps submitting writes.
+It measures the last completion timestamp among events submitted during the
+outage, relative to the restart timestamp in PostgreSQL.
+
+Use a dedicated checkout with its own `.env.local` and unused loopback port
+for an isolated test. Set `LEGACY_LOCAL_PROJECT=legacy-to-ai-eval-sustained`
+for startup and seeding and pass the name and matching port to
+`make eval-load LOAD_ARGS='--project legacy-to-ai-eval-sustained --port 18082'`.
+The reports record the running image IDs, counts and timings. The harness
+checks that the port belongs to the selected Compose project before writing,
+verifies index and Iceberg acknowledgements, and soft-deletes the synthetic
+products. Event and tombstone records remain.
+
+Warm BGE-M3 before the nominal test and wait for the prior run to drain before
+starting the next one. The indexer defaults to eight pollers, with one
+serving the oldest eligible work across generations. Every poller acquires
+the same per-entity database lock. Set `INDEX_WORKER_CONCURRENCY` in the
+Compose env file if the host needs a lower limit. Ollama's independent
+`OLLAMA_NUM_PARALLEL` setting defaults to four. Record whether the CPU or
+GPU overlay was used with the benchmark.
 
 On the native WSL2 host (12 CPUs visible to Docker, about 47 GiB RAM), on
 2026-11-20, the first frozen evaluation had these results:
@@ -52,7 +66,6 @@ events. Source-to-index p95 was 37.50 s and analytics p95 was 14.78 s. That
 fails the 5 s indexing target. The eight-second consumer outage at 1/s
 recovered 15/15 events in 30.62 s from resumed start. Reports
 `load-64229c3db086.json` and `load-cfa76e6015cd.json` record these runs and
-fixture cleanup. The 30-minute, spike and five-minute outage acceptance
-conditions remain open. The short load identifies insufficient throughput
+fixture cleanup. At that revision the short load identified insufficient throughput
 on this configuration without attributing the entire delay to a single
 component.

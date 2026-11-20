@@ -840,6 +840,38 @@ class IndexIntegrationTest {
   }
 
   @Test
+  void workerSkipsLockedOldestEntityAndAppliesAnother() throws Exception {
+    UUID oldest = id;
+    inbox.receive(event("product", 1));
+    admin.update("UPDATE indexing.generation_state SET retry_at=now()-interval '1 minute'");
+    id = UUID.randomUUID();
+    inbox.receive(event("customer", 1));
+
+    try (var other = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+      tx.executeWithoutResult(
+          ignored -> {
+            db.queryForMap(
+                "SELECT * FROM indexing.state WHERE tenant_id=? AND aggregate_id=? FOR UPDATE",
+                tenant,
+                oldest);
+            assertThatCode(
+                    () ->
+                        assertThat(
+                                other
+                                    .submit(worker::processOne)
+                                    .get(5, java.util.concurrent.TimeUnit.SECONDS))
+                            .isTrue())
+                .doesNotThrowAnyException();
+            assertThat(state()).containsEntry("applied_version", 1L).containsEntry("deleted", true);
+          });
+    }
+
+    assertThat(worker.processOne()).isTrue();
+    id = oldest;
+    assertThat(state()).containsEntry("applied_version", 1L).containsEntry("deleted", false);
+  }
+
+  @Test
   void twoWorkersAndRepairSerializeSameAggregateAndPreserveNewestDelete() throws Exception {
     inbox.receive(event("product", 1));
     var reconcile = reconciliation();

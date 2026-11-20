@@ -11,7 +11,7 @@ spring:
     username: ${DATABASE_USER:index_app}
     password: ${DATABASE_PASSWORD}
     hikari:
-      maximum-pool-size: 8
+      maximum-pool-size: 16
       connection-timeout: 3000
       connection-init-sql: "SET statement_timeout = '5s'; SET lock_timeout = '3s'; SET idle_in_transaction_session_timeout = '60s'"
       data-source-properties:
@@ -66,3 +66,4 @@ index:
   model: ${EMBEDDING_MODEL:bge-m3:567m}
   kafka-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
   enabled: ${INDEX_WORKER_ENABLED:true}
+  worker-concurrency: ${INDEX_WORKER_CONCURRENCY:8}

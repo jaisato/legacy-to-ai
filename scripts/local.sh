@@ -2,7 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset TELEMETRY_SCRAPE_TOKEN LOCAL_ACTUATOR_EXPOSURE LOCAL_TRACING_ENABLED LOCAL_TRACING_SAMPLE_RATE ASSISTANT_MODEL_BASE_URL ASSISTANT_MODEL ASSISTANT_MODEL_API_KEY ANALYTICS_PUBLISHER_IMAGE ANALYTICS_INGEST_IMAGE ANALYTICS_SECRETS_DIR POLARIS_DATABASE_PASSWORD DAGSTER_DATABASE_PASSWORD POLARIS_ROOT_SECRET POLARIS_PUBLISHER_SECRET POLARIS_READER_SECRET S3_PUBLISHER_SECRET S3_READER_SECRET S3_CATALOG_SECRET LOCAL_UID LOCAL_GID ANALYTICS_MIGRATION_PASSWORD ANALYTICS_INGEST_PASSWORD ANALYTICS_PUBLISHER_PASSWORD ANALYTICS_READER_PASSWORD ANALYTICS_ADMIN_TOKEN INDEX_ADMIN_TOKEN INDEX_MIGRATION_PASSWORD INDEX_DATABASE_PASSWORD INDEX_SERVICE_TOKEN QDRANT_API_KEY SEARCH_IMAGE SEARCH_BASE_URL SOURCE_BASE_URL KAFKA_BOOTSTRAP_SERVERS OLLAMA_BASE_URL QDRANT_BASE_URL EMBEDDING_MODEL CDC_PASSWORD DATABASE_PASSWORD MIGRATION_PASSWORD APP_DATABASE_PASSWORD APP_IMAGE LOCAL_PORT COMPOSE_PROJECT_NAME SESSION_COOKIE_SECURE
-compose=(docker compose --project-name legacy-to-ai --env-file .env.local -f compose.yaml -f compose.local.yaml -f compose.search.yaml -f compose.analytics.yaml -f compose.assistant.yaml -f compose.observability.yaml)
+project=${LEGACY_LOCAL_PROJECT:-legacy-to-ai}
+if [[ "$project" != legacy-to-ai && ! "$project" =~ ^legacy-to-ai-eval-[a-z0-9-]+$ ]]; then
+  echo "LEGACY_LOCAL_PROJECT must be legacy-to-ai or legacy-to-ai-eval-*" >&2
+  exit 2
+fi
+compose=(docker compose --project-name "$project" --env-file .env.local -f compose.yaml -f compose.local.yaml -f compose.search.yaml -f compose.analytics.yaml -f compose.assistant.yaml -f compose.observability.yaml)
 case "${LOCAL_ACCELERATOR:-cpu}" in
   cpu) ;;
   gpu) compose+=(-f compose.gpu.yaml) ;;
