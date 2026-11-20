@@ -1,17 +1,73 @@
-# Phase 9 adds validated immutable deployment manifests and private ingress.
+# Production uses only release images. Local overrides are excluded.
 services:
   app:
-    image: ${APP_IMAGE:?Set an immutable GHCR image digest}
+    image: ${APP_IMAGE:?Set the immutable release image digest}
     pull_policy: always
+    build: !reset null
     environment:
       SESSION_COOKIE_SECURE: 'true'
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      ASSISTANT_MODEL_API_KEY: ${ASSISTANT_MODEL_API_KEY:?Set the production model credential}
   migrate:
-    image: ${APP_IMAGE:?Set an immutable GHCR image digest}
+    image: ${APP_IMAGE:?Set the immutable release image digest}
     pull_policy: always
-
+    build: !reset null
   search:
-    image: ${SEARCH_IMAGE:?Set an immutable GHCR search image digest}
+    image: ${SEARCH_IMAGE:?Set the immutable release image digest}
     pull_policy: always
+    build: !reset null
   index-migrate:
-    image: ${SEARCH_IMAGE:?Set an immutable GHCR search image digest}
+    image: ${SEARCH_IMAGE:?Set the immutable release image digest}
     pull_policy: always
+    build: !reset null
+  analytics-ingest:
+    image: ${ANALYTICS_INGEST_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+    build: !reset null
+  analytics-migrate:
+    image: ${ANALYTICS_INGEST_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+    build: !reset null
+  catalog-init:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+    build: !reset null
+  table-init:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+    build: !reset null
+  analytics-publish:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+    build: !reset null
+  dagster-init:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+    build: !reset null
+  analytics-code:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+  analytics-daemon:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+  analytics-web:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+  analytics-query:
+    image: ${ANALYTICS_PUBLISHER_IMAGE:?Set the immutable release image digest}
+    pull_policy: always
+  cloudflared:
+    profiles: [ingress]
+    image: cloudflare/cloudflared:2026.11.0@sha256:b94b96edf2c9c4360f8879c8580cfaa99077f19c849ec595ca2f711b27d4f344
+    command: [tunnel, --config, /etc/cloudflared/config.json, --no-autoupdate, run]
+    user: '${LOCAL_UID:?Set the service UID}:${LOCAL_GID:?Set the service GID}'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
+    restart: unless-stopped
+    volumes:
+      - "${CLOUDFLARE_CONFIG:?Set the generated ingress configuration}:/etc/cloudflared/config.json:ro"
+      - "${CLOUDFLARE_CREDENTIALS:?Set the named tunnel credential file}:/etc/cloudflared/credential.json:ro"
+    depends_on:
+      app: {condition: service_healthy}
