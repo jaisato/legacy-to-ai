@@ -54,6 +54,7 @@ class CdcIntegrationTest {
   static final String APP_PASSWORD = UUID.randomUUID().toString();
   static final String MIGRATION_PASSWORD = UUID.randomUUID().toString();
   static final String CDC_PASSWORD = UUID.randomUUID().toString();
+  static final String TICKET_TOKEN = UUID.randomUUID().toString() + UUID.randomUUID();
   static final PostgreSQLContainer DB =
       new PostgreSQLContainer(DockerImageName.parse(PG_IMAGE).asCompatibleSubstituteFor("postgres"))
           .withNetwork(NETWORK)
@@ -112,6 +113,7 @@ class CdcIntegrationTest {
     r.add("spring.flyway.url", DB::getJdbcUrl);
     r.add("spring.flyway.user", () -> "legacy_migrator");
     r.add("spring.flyway.password", () -> MIGRATION_PASSWORD);
+    r.add("support-tickets.service-token", () -> TICKET_TOKEN);
   }
 
   @Autowired JdbcTemplate jdbc;
@@ -233,7 +235,7 @@ class CdcIntegrationTest {
             Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
       admin
           .createTopics(
-              List.of("customer", "product", "order").stream()
+              List.of("customer", "product", "order", "support_ticket").stream()
                   .map(
                       type ->
                           new org.apache.kafka.clients.admin.NewTopic(
@@ -294,6 +296,30 @@ class CdcIntegrationTest {
                 customer.get("id").asText(),
                 "lines",
                 List.of(Map.of("productId", productId, "quantity", 1))));
+    var ticket =
+        http.send(
+            HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + port + "/internal/v1/support-tickets"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Authorization", "Bearer " + TICKET_TOKEN)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Content-Type", "application/json")
+                .POST(
+                    HttpRequest.BodyPublishers.ofString(
+                        json.writeValueAsString(
+                            Map.of(
+                                "tenant_id", tenant,
+                                "external_ref", "ab".repeat(32),
+                                "category", "infrastructure",
+                                "priority", "P2",
+                                "title", "CDC ticket",
+                                "description", "Synthetic",
+                                "affected_lines", List.of("R1"),
+                                "approved_by", "synthetic-approver",
+                                "approval_ref", "cd".repeat(32)))))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    assertThat(ticket.statusCode()).as(ticket.body()).isEqualTo(201);
     try (var consumer = consumer()) {
       collect(consumer, expected());
       consumer.commitSync();
@@ -322,6 +348,9 @@ class CdcIntegrationTest {
         .anySatisfy(e -> assertThat(e.get("event_type").asText()).isEqualTo("product.deleted"));
     assertThat(received.values())
         .anySatisfy(e -> assertThat(e.get("aggregate_type").asText()).isEqualTo("order"));
+    assertThat(received.values())
+        .anySatisfy(
+            e -> assertThat(e.get("event_type").asText()).isEqualTo("support_ticket.opened"));
     assertThat(received.keySet()).containsExactlyInAnyOrderElementsOf(expected().keySet());
     assertThat(partitions).isNotEmpty();
     assertThat(connect.getLogs()).doesNotContain("Graceful stop of task legacy-outbox-0 failed");
@@ -404,7 +433,11 @@ class CdcIntegrationTest {
     p.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
     var consumer = new KafkaConsumer<String, String>(p);
     consumer.subscribe(
-        List.of("legacy.events.customer", "legacy.events.product", "legacy.events.order"));
+        List.of(
+            "legacy.events.customer",
+            "legacy.events.product",
+            "legacy.events.order",
+            "legacy.events.support_ticket"));
     return consumer;
   }
 
