@@ -10,7 +10,8 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.actuate.health.Status;
+import org.springframework.boot.health.contributor.Status;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -83,7 +84,10 @@ class ContractTest {
     var controller =
         new SearchController(
             generations(), vector, model, "test-service-token-that-is-long-enough");
-    MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    MockMvc mvc =
+        MockMvcBuilders.standaloneSetup(controller)
+            .setMessageConverters(new MappingJackson2HttpMessageConverter())
+            .build();
     String auth = "Bearer test-service-token-that-is-long-enough";
     mvc.perform(post("/internal/v1/search").contentType("application/json").content("{}"))
         .andExpect(status().isUnauthorized());

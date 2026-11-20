@@ -1,4 +1,7 @@
 spring:
+  http:
+    converters:
+      preferred-json-mapper: jackson2
   application:
     name: legacy-to-ai
   datasource:
@@ -13,8 +16,15 @@ management:
     sampling:
       probability: ${TRACING_SAMPLE_RATE:0.1}
   otlp:
+    metrics:
+      export:
+        enabled: false
+  opentelemetry:
+    enabled: ${TRACING_ENABLED:false}
     tracing:
-      endpoint: ${TRACING_ENDPOINT:http://tempo:4318/v1/traces}
+      export:
+        otlp:
+          endpoint: ${TRACING_ENDPOINT:http://tempo:4318/v1/traces}
   observations:
     enable:
       spring.security: false

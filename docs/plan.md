@@ -8,7 +8,7 @@ Demonstrate incremental semantic search and a read-only assistant over a Spring 
 
 Three aggregates: customers, products, orders. Order lines snapshot purchase names/prices; later product changes do not rewrite history. Include catalog, order creation/state changes, search, assistant and synchronization UI. Exclude real payments/logistics, personalization and autonomous writes. Synthetic seeded data only; Spanish UI, es/ca/en evaluations.
 
-Java 21, Spring Boot 3.5 and Spring AI 1.1; Spring MVC/Thymeleaf UI; PostgreSQL 17 with Flyway as the source. Debezium/Connect captures insert-only outbox from WAL, Kafka KRaft distributes by tenant/type/id key. Separate Spring AI indexing/search service uses local BGE-M3 and Qdrant. Go consumer validates and durably stages analytics; Dagster/PyIceberg publishes microbatches to Iceberg REST catalog/S3-compatible storage. OTel/Prometheus/Grafana show latency/errors/resources; cloudflared provides remote ingress. All exact versions, dependencies, model manifests and images are pinned and verified at implementation.
+Java 21, Spring Boot 4.1 and Spring AI 2.0; Spring MVC/Thymeleaf UI; PostgreSQL 17 with Flyway as the source. Debezium/Connect captures insert-only outbox from WAL, Kafka KRaft distributes by tenant/type/id key. Separate Spring AI indexing/search service uses local BGE-M3 and Qdrant. Go consumer validates and durably stages analytics; Dagster/PyIceberg publishes microbatches to Iceberg REST catalog/S3-compatible storage. OTel/Prometheus/Grafana show latency/errors/resources; cloudflared provides remote ingress. All exact versions, dependencies, model manifests and images are pinned and verified at implementation.
 
 ## Contracts and invariants
 

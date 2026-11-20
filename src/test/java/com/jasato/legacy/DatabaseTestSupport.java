@@ -4,14 +4,14 @@ import java.sql.DriverManager;
 import java.util.UUID;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 abstract class DatabaseTestSupport {
   static final String APP_PASSWORD = UUID.randomUUID().toString();
   static final String MIGRATION_PASSWORD = UUID.randomUUID().toString();
-  static final PostgreSQLContainer<?> DB =
-      new PostgreSQLContainer<>(
+  static final PostgreSQLContainer DB =
+      new PostgreSQLContainer(
           DockerImageName.parse(
                   "postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065")
               .asCompatibleSubstituteFor("postgres"));

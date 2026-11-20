@@ -1,7 +1,7 @@
 package com.jasato.search;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.actuate.health.*;
+import org.springframework.boot.health.contributor.*;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 

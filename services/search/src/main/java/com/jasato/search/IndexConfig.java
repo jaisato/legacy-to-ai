@@ -7,6 +7,7 @@ import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.ollama.api.OllamaEmbeddingOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
@@ -14,7 +15,13 @@ import org.springframework.web.client.RestClient;
 @Configuration
 public class IndexConfig {
   public static RestClient.Builder http(int seconds) {
-    return RestClient.builder().requestFactory(new HttpBudget(seconds));
+    return RestClient.builder()
+        .requestFactory(new HttpBudget(seconds))
+        .configureMessageConverters(
+            converters ->
+                converters
+                    .registerDefaults()
+                    .withJsonConverter(new MappingJackson2HttpMessageConverter()));
   }
 
   @Bean
@@ -24,8 +31,7 @@ public class IndexConfig {
     return template;
   }
 
-  // OllamaEmbeddingOptions 1.1.8 has no numCtx property. Use the supported HTTP
-  // interceptor to pin transport options without changing the input or model contract.
+  // Preserve the reviewed context and truncation policy on the wire.
   static RestClient.Builder embeddingHttp(int seconds) {
     return http(seconds)
         .requestInterceptor(
@@ -45,14 +51,13 @@ public class IndexConfig {
                       ? payload.putObject("options")
                       : (com.fasterxml.jackson.databind.node.ObjectNode) current;
               options.put("num_ctx", 8192);
+              payload.put("truncate", false);
               byte[] pinned = json.writeValueAsBytes(payload);
               request.getHeaders().setContentLength(pinned.length);
               return execution.execute(request, pinned);
             });
   }
 
-  // Versioned 1.1 API:
-  // github.com/spring-projects/spring-ai/blob/1.1.x/models/spring-ai-ollama/src/main/java/org/springframework/ai/ollama/OllamaEmbeddingModel.java
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   private io.micrometer.core.instrument.MeterRegistry meters;
 
@@ -69,7 +74,7 @@ public class IndexConfig {
         OllamaEmbeddingModel.builder()
             .ollamaApi(
                 OllamaApi.builder().baseUrl(url).restClientBuilder(embeddingHttp(20)).build())
-            .defaultOptions(OllamaEmbeddingOptions.builder().model(model).truncate(false).build())
+            .options(OllamaEmbeddingOptions.builder().model(model).truncate(false).build())
             .build(),
         url,
         meters,

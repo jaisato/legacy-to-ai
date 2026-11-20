@@ -35,9 +35,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /** Real HTTP -> PostgreSQL WAL -> Debezium -> Kafka, isolated from the local stack. */
@@ -54,9 +54,8 @@ class CdcIntegrationTest {
   static final String APP_PASSWORD = UUID.randomUUID().toString();
   static final String MIGRATION_PASSWORD = UUID.randomUUID().toString();
   static final String CDC_PASSWORD = UUID.randomUUID().toString();
-  static final PostgreSQLContainer<?> DB =
-      new PostgreSQLContainer<>(
-              DockerImageName.parse(PG_IMAGE).asCompatibleSubstituteFor("postgres"))
+  static final PostgreSQLContainer DB =
+      new PostgreSQLContainer(DockerImageName.parse(PG_IMAGE).asCompatibleSubstituteFor("postgres"))
           .withNetwork(NETWORK)
           .withNetworkAliases("db")
           .withCommand("postgres", "-c", "wal_level=logical");
