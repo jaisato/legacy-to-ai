@@ -10,7 +10,10 @@ pinned in Compose. Kafka and Connect have no published host ports.
 `docker/cdc/connector.json` is the same configuration exercised by the real
 Testcontainers integration. It uses the documented [Outbox Event Router](https://debezium.io/documentation/reference/3.3/transformations/outbox-event-router.html).
 
-- Topics: `legacy.events.customer`, `legacy.events.product`, `legacy.events.order`.
+- Topics: `legacy.events.customer`, `legacy.events.product`, `legacy.events.order`,
+  `legacy.events.support_ticket`. Search and analytics do not subscribe to the
+  support ticket topic. Automatic topic creation is disabled, so `kafka-init` must
+  create it before the source opens a ticket; otherwise the connector task fails.
 - Each topic has three partitions. The key is `tenant UUID:type:aggregate UUID`.
 - Values are JSON matching `contracts/event-v1.schema.json`; `id` and `event_type`
   headers carry the event UUID and operation. No customer name/email is published.

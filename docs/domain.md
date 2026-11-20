@@ -53,6 +53,40 @@ them as active products. Customer deletion removes the current name/email and
 disables linked identities. This is not a claim of physical erasure from historical
 backups or idempotency records.
 
+## Internal support tickets
+
+`POST /internal/v1/support-tickets` and `GET /internal/v1/support-tickets/{id}`
+serve service-to-service callers such as the a2a-mesh ops agent. They require
+`Authorization: Bearer` with `SUPPORT_TICKETS_SERVICE_TOKEN`, a dedicated
+credential of at least 32 characters compared in constant time. Missing or wrong
+credentials, including the index service credential and user API tokens, return
+401; an unset or shorter token rejects every request. `make bootstrap` generates
+it in `.env.local` and Compose passes it only to the source application.
+
+A ticket belongs to one tenant. The caller sends `tenant_id`, `external_ref` (64
+lowercase hex, unique per tenant), `category` (infrastructure, rolling_stock,
+weather, third_party, staff, other), `priority` (P1–P4), `title` (1–120 code
+points, not blank), `description` (1–2000), `affected_lines` (1–20 unique IDs
+matching `[A-Za-z0-9_-]{1,16}`), `approved_by` (human subject, 1–128) and
+`approval_ref` (SHA-256 hex of the approval token, never the token). The source
+sets `status` (OPEN, ACKNOWLEDGED or CLOSED; new tickets are OPEN), `opened_by`
+(the service principal), `created_at`, `updated_at` and `version` (1 on creation).
+
+POST requires `Idempotency-Key` as above, scoped to tenant, service principal and
+route. A new `external_ref` returns 201 with `{ticket_id, external_ref, status,
+opened_at}`. The same `external_ref` with an identical body returns 200 and the
+same ticket under any key, which covers crash re-delivery. A different body for
+that `external_ref`, or a reused key with a different body, returns 409. Invalid
+input returns 400 `{"error":"Invalid request"}` without echoing values; an
+unknown tenant returns 404. GET returns every stored field, with `opened_at` for
+`created_at`. Status transitions and listing are not implemented; a transition
+must compare `version`.
+
+The ticket and its `support_ticket.opened` event commit in one transaction. The
+event facts hold `external_ref`, category, priority, status and line IDs; title,
+description and approval fields stay in the source. See
+[ADR 0004](adr/0004-internal-support-tickets.md).
+
 ## Outbox and database privileges
 
 Each successful business mutation and its notification event commit in one
