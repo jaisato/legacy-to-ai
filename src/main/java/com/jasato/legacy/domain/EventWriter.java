@@ -31,6 +31,8 @@ public class EventWriter {
     body.put("event_type", operation);
     body.put("schema_version", 2);
     body.put("occurred_at", Instant.now().toString());
+    String trace = com.jasato.legacy.TraceContext.current();
+    if (trace != null) body.put("traceparent", trace);
     try {
       var snapshot =
           jdbc.queryForMap(
