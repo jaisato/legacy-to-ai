@@ -21,6 +21,37 @@ public class EventWriter {
   @org.springframework.transaction.annotation.Transactional(
       propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
   public void changed(UUID tenant, String type, UUID id, long version, String operation) {
+    try {
+      var snapshot =
+          jdbc.queryForMap(
+              "SELECT aggregate_version,analytics::text FROM commerce.analytics_current WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?",
+              tenant,
+              type,
+              id);
+      if (((Number) snapshot.get("aggregate_version")).longValue() != version)
+        throw new IllegalStateException("Event version differs from source transaction");
+      write(
+          tenant, type, id, version, operation, json.readTree((String) snapshot.get("analytics")));
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Cannot serialize domain event", e);
+    }
+  }
+
+  // Aggregates outside analytics_current (and its baselines) supply their typed facts directly.
+  @org.springframework.transaction.annotation.Transactional(
+      propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+  public void recorded(
+      UUID tenant, String type, UUID id, long version, String operation, Object facts) {
+    try {
+      write(tenant, type, id, version, operation, facts);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Cannot serialize domain event", e);
+    }
+  }
+
+  private void write(
+      UUID tenant, String type, UUID id, long version, String operation, Object analytics)
+      throws JsonProcessingException {
     UUID event = UUID.randomUUID();
     var body = new LinkedHashMap<String, Object>();
     body.put("event_id", event.toString());
@@ -33,25 +64,13 @@ public class EventWriter {
     body.put("occurred_at", Instant.now().toString());
     String trace = com.jasato.legacy.TraceContext.current();
     if (trace != null) body.put("traceparent", trace);
-    try {
-      var snapshot =
-          jdbc.queryForMap(
-              "SELECT aggregate_version,analytics::text FROM commerce.analytics_current WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=?",
-              tenant,
-              type,
-              id);
-      if (((Number) snapshot.get("aggregate_version")).longValue() != version)
-        throw new IllegalStateException("Event version differs from source transaction");
-      body.put("analytics", json.readTree((String) snapshot.get("analytics")));
-      jdbc.update(
-          "INSERT INTO commerce.outbox(id,aggregatetype,aggregateid,type,payload) VALUES (?,?,?,?,?::jsonb)",
-          event,
-          type,
-          tenant + ":" + type + ":" + id,
-          operation,
-          json.writeValueAsString(body));
-    } catch (JsonProcessingException e) {
-      throw new IllegalStateException("Cannot serialize domain event", e);
-    }
+    body.put("analytics", analytics);
+    jdbc.update(
+        "INSERT INTO commerce.outbox(id,aggregatetype,aggregateid,type,payload) VALUES (?,?,?,?,?::jsonb)",
+        event,
+        type,
+        tenant + ":" + type + ":" + id,
+        operation,
+        json.writeValueAsString(body));
   }
 }

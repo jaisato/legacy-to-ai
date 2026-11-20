@@ -19,7 +19,7 @@ ensure_topic() {
 for name in configs offsets status; do
  ensure_topic "legacy.connect.$name" 1 compact
 done
-for kind in customer product order; do
+for kind in customer product order support_ticket; do
  ensure_topic "legacy.events.$kind" 3 delete --config retention.ms=604800000 --config retention.bytes=1073741824
 done
 ensure_topic __debezium-heartbeat.legacy-source 1 compact

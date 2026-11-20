@@ -24,28 +24,39 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class InternalProjectionSecurity {
+  // A dedicated credential: the index-service token must never open support tickets.
+  @Bean
+  @Order(-3)
+  SecurityFilterChain supportTicketsChain(
+      HttpSecurity http, @Value("${support-tickets.service-token:}") String token)
+      throws Exception {
+    return authenticated(
+        http.securityMatcher("/internal/v1/support-tickets/**"), token, "support-tickets-service");
+  }
+
   @Bean
   @Order(-2)
   SecurityFilterChain analytics(HttpSecurity http, @Value("${analytics.admin-token:}") String token)
       throws Exception {
-    return authenticated(http.securityMatcher("/internal/v1/analytics/**"), token);
+    return authenticated(http.securityMatcher("/internal/v1/analytics/**"), token, "index-service");
   }
 
   @Bean
   @Order(-1)
   SecurityFilterChain inventory(HttpSecurity http, @Value("${index.admin-token:}") String token)
       throws Exception {
-    return authenticated(http.securityMatcher("/internal/v1/inventory/**"), token);
+    return authenticated(http.securityMatcher("/internal/v1/inventory/**"), token, "index-service");
   }
 
   @Bean
   @Order(0)
   SecurityFilterChain internal(HttpSecurity http, @Value("${index.service-token:}") String token)
       throws Exception {
-    return authenticated(http.securityMatcher("/internal/**"), token);
+    return authenticated(http.securityMatcher("/internal/**"), token, "index-service");
   }
 
-  private SecurityFilterChain authenticated(HttpSecurity http, String token) throws Exception {
+  private SecurityFilterChain authenticated(HttpSecurity http, String token, String principal)
+      throws Exception {
     return http.csrf(c -> c.disable())
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .requestCache(c -> c.disable())
@@ -67,8 +78,7 @@ public class InternalProjectionSecurity {
                         header.substring(7).getBytes(StandardCharsets.UTF_8))) {
                   SecurityContextHolder.getContext()
                       .setAuthentication(
-                          new UsernamePasswordAuthenticationToken(
-                              "index-service", null, List.of()));
+                          new UsernamePasswordAuthenticationToken(principal, null, List.of()));
                 }
                 chain.doFilter(request, response);
               }

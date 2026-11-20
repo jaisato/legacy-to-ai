@@ -17,6 +17,8 @@ services:
       ANALYTICS_ADMIN_TOKEN: ${ANALYTICS_ADMIN_TOKEN:?Run make bootstrap}
       INDEX_ADMIN_TOKEN: ${INDEX_ADMIN_TOKEN:?Run make bootstrap}
       INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?Run make bootstrap}
+      # Optional integration: unset or shorter than 32 characters rejects every ticket request.
+      SUPPORT_TICKETS_SERVICE_TOKEN: ${SUPPORT_TICKETS_SERVICE_TOKEN:-}
       SEARCH_BASE_URL: http://search:8081
       ASSISTANT_MODEL_BASE_URL: ${ASSISTANT_MODEL_BASE_URL:-}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
