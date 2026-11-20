@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure synthetic mutation freshness and optional index-consumer outage on local Docker."""
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
@@ -11,7 +12,7 @@ import platform
 import re
 import subprocess
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
 from evaluate import LocalAPI
@@ -64,6 +65,10 @@ def p95(samples):
     return values[math.ceil(len(values) * .95) - 1]
 
 
+def failure_type(failure):
+    return f"http_{failure.code}" if isinstance(failure, HTTPError) else type(failure).__name__
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=ROOT)
@@ -84,7 +89,13 @@ def main():
     status = compose(root, args.project, "port", "app", "8080").strip()
     if status != f"127.0.0.1:{args.port}":
         parser.error("The selected local project does not publish its app on that loopback port")
+    if not (root / ".local/credentials/demo.json").is_file():
+        parser.error("Seed the synthetic demo accounts in the selected workspace first")
+    subprocess.run(["bash", "scripts/seed.sh", "--renew-tokens"], cwd=root, check=True,
+                   capture_output=True, timeout=90,
+                   env=os.environ | {"LEGACY_LOCAL_PROJECT": args.project})
     api = LocalAPI(root, args.port)
+    api.call("/api/v1/products", "a.admin")
     run = uuid4().hex[:12]
     out = root / ".local/evaluation"
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -117,6 +128,7 @@ def main():
     save()
     search_stopped = False
     write_seconds = []
+    write_errors = Counter()
     restart_at = None
     outage_products = set()
     try:
@@ -142,10 +154,10 @@ def main():
                     if index < args.outage * args.rate:
                         outage_products.add(uid)
                     write_seconds.append(latency)
-                except (URLError, TimeoutError):
-                    report["failed"] += 1
-        report.update(confirmed=len(ids), elapsed_writes=round(time.monotonic()-start, 3),
-                      write_p95=p95(write_seconds))
+                except (URLError, TimeoutError) as failure:
+                    write_errors[failure_type(failure)] += 1
+        report.update(confirmed=len(ids), failed=sum(write_errors.values()), write_errors=write_errors,
+                      elapsed_writes=round(time.monotonic()-start, 3), write_p95=p95(write_seconds))
         save()
         deadline = time.monotonic() + args.drain
         while True:
@@ -178,13 +190,14 @@ def main():
         if search_stopped:
             compose(root, args.project, "start", "search")
         deleted = 0
+        cleanup_errors = Counter()
         for uid, version in ids.items():
             try:
                 api.call(f"/api/v1/products/{uid}?version={version}", "a.admin", "DELETE")
                 deleted += 1
-            except (URLError, TimeoutError):
-                pass
-        report["soft_deleted"] = deleted
+            except (URLError, TimeoutError) as failure:
+                cleanup_errors[failure_type(failure)] += 1
+        report.update(soft_deleted=deleted, cleanup_errors=cleanup_errors)
         if deleted != len(ids):
             report["status"] = "failed"
         save()

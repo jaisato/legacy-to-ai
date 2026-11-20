@@ -34,7 +34,8 @@ Use a dedicated checkout with its own `.env.local` and unused loopback port
 for an isolated test. Set `LEGACY_LOCAL_PROJECT=legacy-to-ai-eval-sustained`
 for startup and seeding and pass the name and matching port to
 `make eval-load LOAD_ARGS='--project legacy-to-ai-eval-sustained --port 18082'`.
-The reports record the running image IDs, counts and timings. The harness
+The harness renews and verifies demo credentials before each run. Reports
+record the running image IDs, counts, timings and HTTP failure codes. The harness
 checks that the port belongs to the selected Compose project before writing,
 verifies index and Iceberg acknowledgements, and soft-deletes the synthetic
 products. Event and tombstone records remain.
