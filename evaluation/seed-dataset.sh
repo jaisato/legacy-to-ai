@@ -9,6 +9,6 @@ cd "$(dirname "$0")/.."
 bash scripts/bootstrap.sh
 export APP_IMAGE="legacy-to-ai:${EVAL_PROJECT}"
 compose=(docker compose --project-name "$EVAL_PROJECT" --env-file .env.local -f compose.yaml)
-"${compose[@]}" up --build --wait --wait-timeout 180 migrate
+"${compose[@]}" up -d --build migrate
 "${compose[@]}" wait migrate
 "${compose[@]}" exec -T db psql -X -U legacy -d legacy --file=- < evaluation/dataset.sql

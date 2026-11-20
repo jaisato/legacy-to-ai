@@ -16,11 +16,12 @@ local-core-up: bootstrap
 	$(COMPOSE) run --rm --no-deps connector-init
 local-up: local-core-up
 	$(COMPOSE) --profile search --profile analytics --profile assistant up --build --wait --wait-timeout 1800
+	$(COMPOSE) --profile assistant run --rm --no-deps generation-init
 	$(MAKE) generation-upgrade
 local-check:
 	bash scripts/local-check.sh
 local-down:
-	$(COMPOSE) --profile search --profile analytics --profile assistant --profile observability down
+	$(COMPOSE) --profile search --profile analytics --profile assistant --profile assistant-init --profile observability down
 test: test-generation-cli eval-validate
 	bash scripts/test.sh
 .PHONY: seed format
@@ -123,7 +124,8 @@ test-lake:
 
 .PHONY: assistant-up test-real-assistant
 assistant-up: bootstrap
-	$(COMPOSE) --profile assistant up --wait --wait-timeout 1800 generation generation-init
+	$(COMPOSE) --profile assistant up --wait --wait-timeout 1800 generation
+	$(COMPOSE) --profile assistant run --rm --no-deps generation-init
 	$(COMPOSE) up --build --wait app
 test-real-assistant:
 	python3 scripts/test-real-assistant.py

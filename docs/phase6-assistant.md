@@ -79,6 +79,8 @@ HTTP tests exercise Spring AI against the same chat-completions wire shape. Nati
 
 `make local-up` now includes the `assistant` profile. `make assistant-up` adds
 just local generation and rebuilds the app on an already-running core stack.
+The model validation runs once after Ollama is ready so Compose waits only for
+long-running services in the assistant profile.
 The Spanish browser entry is `/shop/assistant`; normal login and CSRF protection
 apply. References open `/shop/evidence/{type}/{id}` with fresh source permissions,
 readable facts and per-entity index metadata. Search results also link there.
