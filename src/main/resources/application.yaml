@@ -15,7 +15,12 @@ management:
     enabled: ${TRACING_ENABLED:false}
     sampling:
       probability: ${TRACING_SAMPLE_RATE:0.1}
+  otlp:
+    metrics:
+      export:
+        enabled: false
   opentelemetry:
+    enabled: ${TRACING_ENABLED:false}
     tracing:
       export:
         otlp:
