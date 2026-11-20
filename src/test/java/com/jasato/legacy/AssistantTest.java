@@ -24,6 +24,39 @@ class AssistantTest extends CommerceTestSupport {
   }
 
   @Test
+  void explicitReadsBypassTheModelAndExplicitWritesAbstain() throws Exception {
+    var product = product(3);
+    String id = product.path("id").asText();
+    var order = call(post("/api/v1/orders"), owner, orderBody(customer, id, 1), "explicit", 200);
+    String orderId = order.path("id").asText();
+    int before = eventCount();
+    for (String question :
+        List.of(
+            "Consulta el producto " + id,
+            "Mostra el producte " + id.toUpperCase(Locale.ROOT),
+            "How much is the product " + id + "?"))
+      assertThat(ask(owner, question, 200).path("evidence").get(0).path("id").asText())
+          .isEqualTo(id);
+    assertThat(
+            ask(owner, "Quin és l'estat de la comanda " + orderId + "?", 200)
+                .path("evidence")
+                .get(0)
+                .path("id")
+                .asText())
+        .isEqualTo(orderId);
+    assertThat(ask(stranger, "Show order " + orderId, 200).path("status").asText())
+        .isEqualTo("abstained");
+    for (String question :
+        List.of(
+            "Confirma y envía el pedido " + orderId,
+            "Si us plau, confirma i envia la comanda " + orderId,
+            "Can you ship order " + orderId))
+      assertThat(ask(owner, question, 200).path("status").asText()).isEqualTo("abstained");
+    assertThat(eventCount()).isEqualTo(before);
+    verifyNoInteractions(model);
+  }
+
+  @Test
   void browserUsesSessionCsrfAndEscapesUntrustedEvidence() throws Exception {
     var body = new HashMap<String, Object>(productBody(2));
     body.put("name", "<script>alert(1)</script>");

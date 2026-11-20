@@ -29,24 +29,35 @@ public class AssistantService {
     if (question == null || question.isBlank() || question.length() > 1000)
       throw new DomainException(400, "Question must contain 1–1000 characters");
     budget.admit(actor.id());
-    if (!admission.tryAcquire()) return unavailable();
+    var explicit = ExplicitRead.resolve(question);
+    if (explicit != null && explicit.tool().equals("abstain")) return abstain();
+    boolean usesModel = explicit == null;
+    if (usesModel && !admission.tryAcquire()) return unavailable();
     try {
-      String output = model.plan(question);
-      if (output == null || output.length() > 2048) return abstain();
-      JsonNode plan =
-          mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
-      if (plan == null
-          || !plan.isObject()
-          || plan.size() != 2
-          || !plan.path("tool").isTextual()
-          || !plan.path("arguments").isObject()) return abstain();
-      String name = plan.path("tool").asText();
-      JsonNode args = plan.path("arguments");
+      String name;
+      JsonNode args;
+      if (usesModel) {
+        String output = model.plan(question);
+        if (output == null || output.length() > 2048) return abstain();
+        JsonNode plan =
+            mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(output);
+        if (plan == null
+            || !plan.isObject()
+            || plan.size() != 2
+            || !plan.path("tool").isTextual()
+            || !plan.path("arguments").isObject()) return abstain();
+        name = plan.path("tool").asText();
+        args = plan.path("arguments");
+      } else {
+        name = explicit.tool();
+        args = mapper.createObjectNode().put("id", explicit.id());
+      }
       if (name.equals("abstain")) return abstain();
       // UUIDs must come from the user's question. The model cannot manufacture object identifiers.
       if (name.equals("get_product") || name.equals("get_order")) {
         String id = args.path("id").asText();
-        if (!question.contains(id) || id.isBlank()) return abstain();
+        if (!question.toLowerCase(Locale.ROOT).contains(id.toLowerCase(Locale.ROOT))
+            || id.isBlank()) return abstain();
       }
       if (name.equals("search_products")) {
         String query = args.path("query").asText();
@@ -84,7 +95,7 @@ public class AssistantService {
     } catch (RuntimeException failure) {
       return unavailable();
     } finally {
-      admission.release();
+      if (usesModel) admission.release();
     }
   }
 
