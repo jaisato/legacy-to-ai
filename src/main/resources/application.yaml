@@ -66,6 +66,9 @@ index:
 analytics:
   admin-token: ${ANALYTICS_ADMIN_TOKEN:}
 
+support-tickets:
+  service-token: ${SUPPORT_TICKETS_SERVICE_TOKEN:}
+
 assistant:
   model-base-url: ${ASSISTANT_MODEL_BASE_URL:}
   model: ${ASSISTANT_MODEL:}
