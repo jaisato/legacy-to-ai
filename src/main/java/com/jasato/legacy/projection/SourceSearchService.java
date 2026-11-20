@@ -54,7 +54,7 @@ public class SourceSearchService {
     if (token.length() < 32) throw unavailable();
     try {
       var request =
-          HttpRequest.newBuilder(endpoint)
+          traced(HttpRequest.newBuilder(endpoint))
               .timeout(Duration.ofSeconds(5))
               .header("Authorization", "Bearer " + token)
               .header("Content-Type", "application/json")
@@ -165,6 +165,12 @@ public class SourceSearchService {
     } catch (IOException | IllegalArgumentException failure) {
       throw unavailable();
     }
+  }
+
+  private static HttpRequest.Builder traced(HttpRequest.Builder request) {
+    String trace = com.jasato.legacy.TraceContext.current();
+    if (trace != null) request.header("traceparent", trace);
+    return request;
   }
 
   private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {

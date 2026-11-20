@@ -77,7 +77,7 @@ public class ReceiptAcknowledgements {
             if (!locked.isEmpty())
               acknowledged =
                   named.update(
-                      "UPDATE indexing.inbox i SET status='done' FROM indexing.generation_state s WHERE i.event_id IN (:ids) AND i.status='pending' AND s.generation_id=:active AND s.tenant_id=i.tenant_id AND s.aggregate_type=i.aggregate_type AND s.aggregate_id=i.aggregate_id AND s.applied_version>=i.aggregate_version",
+                      "UPDATE indexing.inbox i SET status='done',completed_at=clock_timestamp() FROM indexing.generation_state s WHERE i.event_id IN (:ids) AND i.status='pending' AND s.generation_id=:active AND s.tenant_id=i.tenant_id AND s.aggregate_type=i.aggregate_type AND s.aggregate_id=i.aggregate_id AND s.applied_version>=i.aggregate_version",
                       Map.of("ids", locked, "active", active));
           }
           // Applied version proves older receipts even when a newer desired version is quarantined.

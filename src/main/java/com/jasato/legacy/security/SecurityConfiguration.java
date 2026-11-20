@@ -24,6 +24,34 @@ public class SecurityConfiguration {
   // calls.
   // https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/java.html
   @Bean
+  @Order(0)
+  @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+  SecurityFilterChain metrics(
+      HttpSecurity http,
+      @org.springframework.beans.factory.annotation.Value("${telemetry.scrape-token:}")
+          String token)
+      throws Exception {
+    return http.securityMatcher("/actuator/prometheus")
+        .sessionManagement(
+            session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .requestCache(cache -> cache.disable())
+        .authorizeHttpRequests(
+            auth ->
+                auth.anyRequest()
+                    .access(
+                        (authentication, context) ->
+                            new org.springframework.security.authorization.AuthorizationDecision(
+                                token.length() >= 32
+                                    && java.security.MessageDigest.isEqual(
+                                        ("Bearer " + token)
+                                            .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                        java.util.Objects.toString(
+                                                context.getRequest().getHeader("Authorization"), "")
+                                            .getBytes(java.nio.charset.StandardCharsets.UTF_8)))))
+        .build();
+  }
+
+  @Bean
   @Order(1)
   @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
   SecurityFilterChain api(HttpSecurity http, TokenService tokens) throws Exception {

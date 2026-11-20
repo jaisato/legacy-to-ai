@@ -53,6 +53,12 @@ public class IndexConfig {
 
   // Versioned 1.1 API:
   // github.com/spring-projects/spring-ai/blob/1.1.x/models/spring-ai-ollama/src/main/java/org/springframework/ai/ollama/OllamaEmbeddingModel.java
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private io.micrometer.core.instrument.MeterRegistry meters;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private io.opentelemetry.api.OpenTelemetry telemetry;
+
   @Bean
   @Profile("!migrate")
   EmbeddingModel embeddings(
@@ -65,6 +71,8 @@ public class IndexConfig {
                 OllamaApi.builder().baseUrl(url).restClientBuilder(embeddingHttp(20)).build())
             .defaultOptions(OllamaEmbeddingOptions.builder().model(model).truncate(false).build())
             .build(),
-        url);
+        url,
+        meters,
+        telemetry);
   }
 }

@@ -1,0 +1,235 @@
+{
+  "uid": "legacy-operations",
+  "title": "Legacy to AI · Operación",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "p95 de búsqueda y embeddings (s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(.95,sum by (le)(rate(http_server_requests_seconds_bucket{job=\"search\",uri=\"/internal/v1/search\"}[5m])))",
+          "legendFormat": "Búsqueda"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(.95,sum by (le,operation)(rate(legacy_embedding_seconds_bucket[5m])))",
+          "legendFormat": "Embeddings {{operation}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "p95 de propagación en los últimos 5 min (s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "legacy_index_freshness_p95_seconds",
+          "legendFormat": "Índice"
+        },
+        {
+          "refId": "B",
+          "expr": "legacy_analytics_freshness_p95_seconds",
+          "legendFormat": "Iceberg"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Registros pendientes y en cuarentena",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "legacy_index_pending",
+          "legendFormat": "Índice pendiente"
+        },
+        {
+          "refId": "B",
+          "expr": "legacy_index_quarantined",
+          "legendFormat": "Índice cuarentena"
+        },
+        {
+          "refId": "C",
+          "expr": "legacy_analytics_pending",
+          "legendFormat": "Analytics pendiente"
+        },
+        {
+          "refId": "D",
+          "expr": "legacy_analytics_quarantined",
+          "legendFormat": "Analytics cuarentena"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Errores HTTP por segundo",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(job,uri)(rate(http_server_requests_seconds_count{status=~\"5..\"}[5m]))",
+          "legendFormat": "{{job}} {{uri}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Uso de CPU del proceso JVM",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_cpu_usage",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Memoria heap de JVM (bytes)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(job)(jvm_memory_used_bytes{area=\"heap\"})",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "p95 de generación (s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(.95,sum by(le)(rate(legacy_assistant_model_seconds_bucket[5m])))",
+          "legendFormat": "Asistente"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Tokens informados por el modelo en 1 h",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(legacy_assistant_tokens_total[1h])",
+          "legendFormat": "{{direction}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Disponibilidad de la telemetría",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "legacy-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    }
+  ]
+}

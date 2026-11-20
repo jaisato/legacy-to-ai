@@ -20,6 +20,10 @@ The local generation model downloads approximately 4.7 GB once and has an 8 GiB
 container memory limit, in addition to the existing stack. It runs separately from
 BGE-M3. The assistant is available at `/shop/assistant` after login.
 
+Operations telemetry is available with `make ops-up`. See the
+[operations runbook](docs/phase7-operations.md) for Grafana, trace checks
+and alert procedures.
+
 ## Native Docker
 
 Requires Docker Engine and Compose on Linux x86_64 or WSL2 x86_64. Application builds and Java
