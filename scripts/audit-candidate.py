@@ -23,6 +23,8 @@ def run(*args, **kwargs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", default="local")
+    parser.add_argument("--policy", choices=("all", "actionable"), default="all",
+                        help="Actionable fails on all critical findings and high findings with a fix")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", args.tag):
         parser.error("Invalid local image tag")
@@ -34,7 +36,7 @@ def main():
     cache.mkdir(exist_ok=True)
     uid = f"{os.getuid()}:{os.getgid()}"
     report = {"created_at": now.isoformat(), "syft": SYFT, "trivy": TRIVY,
-              "status": "running", "tag": args.tag, "images": {}}
+              "status": "running", "tag": args.tag, "policy": args.policy, "images": {}}
     try:
         with tempfile.TemporaryDirectory(dir=output) as tmp:
             bundle = Path(tmp) / "image.tar"
@@ -62,6 +64,21 @@ def main():
                             for v in result.get("Vulnerabilities", []) or []]
                 for severity in ("HIGH", "CRITICAL"):
                     report["images"][name][severity.lower()] = sum(v["Severity"] == severity for v in findings)
+                image_report = report["images"][name]
+                image_report["fixable_high"] = sum(
+                    v["Severity"] == "HIGH" and bool(v.get("FixedVersion", "").strip())
+                    for v in findings
+                )
+                critical = image_report["critical"]
+                fixable = image_report["fixable_high"]
+                unfixed = image_report["high"] - fixable
+                message = f"{name}: {critical} critical, {fixable} fixable high, {unfixed} high without a fix"
+                if os.getenv("GITHUB_ACTIONS") == "true":
+                    if critical or fixable:
+                        message = f"::error title=Runtime security audit::{message}"
+                    elif unfixed:
+                        message = f"::warning title=Runtime security audit::{message}"
+                print(message, flush=True)
                 bundle.unlink()
         report["status"] = ("findings" if any(v["high"] or v["critical"] for v in report["images"].values())
                             else "passed")
@@ -71,6 +88,8 @@ def main():
     finally:
         (output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
         print(f"{report['status']}: {output}")
+    if args.policy == "actionable":
+        return int(any(v["critical"] or v["fixable_high"] for v in report["images"].values()))
     return 0 if report["status"] == "passed" else 1
 
 
