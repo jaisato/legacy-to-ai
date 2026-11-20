@@ -3,6 +3,14 @@ COMPOSE = bash scripts/local.sh
 .PHONY: bootstrap local-up local-check local-down test
 bootstrap:
 	bash scripts/bootstrap.sh
+.PHONY: deploy-check deploy rollback
+deploy-check:
+	python3 scripts/release-deploy.py check $(DEPLOY_ARGS)
+deploy:
+	python3 scripts/release-deploy.py deploy $(DEPLOY_ARGS)
+rollback:
+	python3 scripts/release-deploy.py rollback $(DEPLOY_ARGS)
+
 local-core-up: bootstrap
 	$(COMPOSE) up --build --wait --wait-timeout 300
 	$(COMPOSE) run --rm --no-deps connector-init
