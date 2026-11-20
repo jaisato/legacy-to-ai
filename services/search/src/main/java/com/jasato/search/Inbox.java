@@ -15,6 +15,9 @@ public class Inbox {
   private final TransactionTemplate tx;
   private final ObjectMapper json;
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private io.opentelemetry.api.OpenTelemetry telemetry;
+
   public Inbox(JdbcTemplate db, TransactionTemplate tx, ObjectMapper json) {
     this.db = db;
     this.tx = tx;
@@ -30,39 +33,45 @@ public class Inbox {
       return;
     }
     String hash = Hashes.sha256(record.value());
-    tx.executeWithoutResult(
-        status -> {
-          var admission = EventAdmission.reserve(db, event, hash);
-          if (admission == EventAdmission.Result.COLLISION) {
-            quarantine(record, "event_id_collision");
-            return;
-          }
-          if (admission == EventAdmission.Result.SAME) return;
-          int inserted =
-              db.update(
-                  "INSERT INTO indexing.inbox(event_id,event_hash,topic,partition_id,offset_id,tenant_id,aggregate_type,aggregate_id,aggregate_version,occurred_at,status) VALUES(?,?,?,?,?,?,?,?,?,?,'pending') ON CONFLICT DO NOTHING",
-                  event.eventId(),
-                  hash,
-                  record.topic(),
-                  record.partition(),
-                  record.offset(),
-                  event.tenantId(),
-                  event.type(),
-                  event.id(),
-                  event.version(),
-                  Timestamp.from(event.occurredAt()));
-          if (inserted == 0) {
-            status.setRollbackOnly();
-            return;
-          } // A historical quarantined offset requires explicit replay.
-          EventAdmission.desire(db, event);
-          db.update(
-              "UPDATE indexing.inbox SET status='done' WHERE event_id=? AND aggregate_version <= (SELECT applied_version FROM indexing.generation_state WHERE generation_id=(SELECT active_id FROM indexing.generation_control) AND tenant_id=? AND aggregate_type=? AND aggregate_id=?)",
-              event.eventId(),
-              event.tenantId(),
-              event.type(),
-              event.id());
-        });
+    TraceContext.run(
+        telemetry,
+        event.traceparent(),
+        "index.receive",
+        () ->
+            tx.executeWithoutResult(
+                status -> {
+                  var admission = EventAdmission.reserve(db, event, hash);
+                  if (admission == EventAdmission.Result.COLLISION) {
+                    quarantine(record, "event_id_collision");
+                    return;
+                  }
+                  if (admission == EventAdmission.Result.SAME) return;
+                  int inserted =
+                      db.update(
+                          "INSERT INTO indexing.inbox(event_id,event_hash,topic,partition_id,offset_id,tenant_id,aggregate_type,aggregate_id,aggregate_version,occurred_at,traceparent,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending') ON CONFLICT DO NOTHING",
+                          event.eventId(),
+                          hash,
+                          record.topic(),
+                          record.partition(),
+                          record.offset(),
+                          event.tenantId(),
+                          event.type(),
+                          event.id(),
+                          event.version(),
+                          Timestamp.from(event.occurredAt()),
+                          event.traceparent());
+                  if (inserted == 0) {
+                    status.setRollbackOnly();
+                    return;
+                  } // A historical quarantined offset requires explicit replay.
+                  EventAdmission.desire(db, event);
+                  db.update(
+                      "UPDATE indexing.inbox SET status='done',completed_at=clock_timestamp() WHERE event_id=? AND aggregate_version <= (SELECT applied_version FROM indexing.generation_state WHERE generation_id=(SELECT active_id FROM indexing.generation_control) AND tenant_id=? AND aggregate_type=? AND aggregate_id=?)",
+                      event.eventId(),
+                      event.tenantId(),
+                      event.type(),
+                      event.id());
+                }));
   }
 
   private void quarantine(ConsumerRecord<String, String> record, String reason) {

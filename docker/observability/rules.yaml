@@ -1,0 +1,32 @@
+groups:
+  - name: legacy
+    rules:
+      - alert: LegacyTelemetryTargetDown
+        expr: up == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Cannot scrape {{ $labels.job }}"
+      - alert: LegacyIndexBacklog
+        expr: legacy_index_oldest_seconds > 60
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Oldest index receipt has been pending over 60 seconds
+      - alert: LegacyQuarantinedReceipts
+        expr: (legacy_index_quarantined > 0) or (legacy_analytics_quarantined > 0)
+        labels: {severity: warning}
+        annotations:
+          summary: An index or analytics receipt is quarantined
+      - alert: LegacyAnalyticsBacklog
+        expr: legacy_analytics_pending_age_seconds > 60
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Oldest unpublished analytics event is over 60 seconds old
+      - alert: LegacySearchErrors
+        expr: sum(rate(http_server_requests_seconds_count{job="search",uri="/internal/v1/search",status=~"5.."}[5m])) > 0.05
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Search dependency errors are sustained
