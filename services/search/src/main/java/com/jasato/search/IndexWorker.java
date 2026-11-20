@@ -19,6 +19,9 @@ public class IndexWorker {
   private final EmbeddingModel embeddings;
   private final boolean enabled;
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private io.opentelemetry.api.OpenTelemetry telemetry;
+
   public IndexWorker(
       JdbcTemplate db,
       TransactionTemplate tx,
@@ -85,7 +88,23 @@ public class IndexWorker {
               var row = rows.getFirst();
               long desired = ((Number) row.get("desired_version")).longValue();
               try {
-                applyCurrent(Generation.get(db, generation), tenant, type, id, desired, false);
+                var traces =
+                    telemetry == null
+                        ? java.util.List.<String>of()
+                        : db.queryForList(
+                            "SELECT traceparent FROM indexing.inbox WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=? AND status='pending' AND traceparent IS NOT NULL AND aggregate_version<=? ORDER BY aggregate_version DESC LIMIT 1",
+                            String.class,
+                            tenant,
+                            type,
+                            id,
+                            desired);
+                TraceContext.run(
+                    telemetry,
+                    traces.isEmpty() ? null : traces.getFirst(),
+                    "index.apply",
+                    () ->
+                        applyCurrent(
+                            Generation.get(db, generation), tenant, type, id, desired, false));
               } catch (RuntimeException failed) {
                 int attempts = Math.min(1000000, ((Number) row.get("attempts")).intValue() + 1);
                 boolean permanent = failed instanceof PermanentIndexException;
@@ -212,7 +231,7 @@ public class IndexWorker {
     mirror(g.id(), tenant, type, id);
     if (!g.id().equals(Generation.active(db).id())) return;
     db.update(
-        "UPDATE indexing.inbox SET status='done' WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=? AND aggregate_version<=? AND status='pending'",
+        "UPDATE indexing.inbox SET status='done',completed_at=clock_timestamp() WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=? AND aggregate_version<=? AND status='pending'",
         tenant,
         type,
         id,

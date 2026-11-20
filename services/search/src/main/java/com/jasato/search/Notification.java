@@ -7,7 +7,13 @@ import java.util.Set;
 import java.util.UUID;
 
 public record Notification(
-    UUID eventId, UUID tenantId, String type, UUID id, long version, Instant occurredAt) {
+    UUID eventId,
+    UUID tenantId,
+    String type,
+    UUID id,
+    long version,
+    Instant occurredAt,
+    String traceparent) {
   public static Notification parse(ObjectMapper json, String body, String key, String topic)
       throws Exception {
     JsonNode node =
@@ -57,7 +63,8 @@ public record Notification(
             type,
             UUID.fromString(node.path("aggregate_id").asText()),
             node.path("aggregate_version").asLong(),
-            Instant.parse(node.path("occurred_at").asText()));
+            Instant.parse(node.path("occurred_at").asText()),
+            TraceContext.validated(node.path("traceparent").asText()));
     if (!topic.equals("legacy.events." + type) || !event.key().equals(key))
       throw new IllegalArgumentException("Routing mismatch");
     return event;

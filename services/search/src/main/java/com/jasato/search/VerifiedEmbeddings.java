@@ -12,6 +12,8 @@ final class VerifiedEmbeddings implements EmbeddingModel {
   private final EmbeddingModel delegate;
   private final RestClient client;
   private final String url;
+  private final io.micrometer.core.instrument.MeterRegistry meters;
+  private final io.opentelemetry.api.OpenTelemetry telemetry;
   private final java.net.http.HttpClient documents =
       java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(3)).build();
   private final com.fasterxml.jackson.databind.ObjectMapper json =
@@ -20,6 +22,16 @@ final class VerifiedEmbeddings implements EmbeddingModel {
   static final class ContextTooLong extends RuntimeException {}
 
   VerifiedEmbeddings(EmbeddingModel delegate, String url) {
+    this(delegate, url, null, null);
+  }
+
+  VerifiedEmbeddings(
+      EmbeddingModel delegate,
+      String url,
+      io.micrometer.core.instrument.MeterRegistry meters,
+      io.opentelemetry.api.OpenTelemetry telemetry) {
+    this.meters = meters;
+    this.telemetry = telemetry;
     this.delegate = delegate;
     this.url = url;
     this.client = IndexConfig.http(3).baseUrl(url).build();
@@ -38,7 +50,7 @@ final class VerifiedEmbeddings implements EmbeddingModel {
 
   public EmbeddingResponse call(EmbeddingRequest request) {
     verify();
-    var result = delegate.call(request);
+    var result = observe("query", () -> delegate.call(request));
     verify();
     for (var embedding : result.getResults()) VectorIndex.validateVector(embedding.getOutput());
     return result;
@@ -108,7 +120,7 @@ final class VerifiedEmbeddings implements EmbeddingModel {
     JsonNode result;
     try {
       result =
-          documentCall(
+          observeDocument(
               "/api/embed",
               json.writeValueAsString(
                   java.util.Map.of(
@@ -142,6 +154,23 @@ final class VerifiedEmbeddings implements EmbeddingModel {
     }
     VectorIndex.validateVector(vector);
     return vector;
+  }
+
+  private JsonNode observeDocument(String path, String body, long deadline) {
+    return observe("document", () -> documentCall(path, body, deadline));
+  }
+
+  private <T> T observe(String operation, java.util.function.Supplier<T> request) {
+    var context = io.opentelemetry.context.Context.current();
+    long started = System.nanoTime();
+    try {
+      return TraceContext.call(telemetry, context, "legacy.embedding", request);
+    } finally {
+      if (meters != null)
+        meters
+            .timer("legacy.embedding", "operation", operation)
+            .record(System.nanoTime() - started, java.util.concurrent.TimeUnit.NANOSECONDS);
+    }
   }
 
   public float[] embed(Document document) {

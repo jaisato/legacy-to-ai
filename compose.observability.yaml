@@ -1,0 +1,100 @@
+x-observer: &observer
+  profiles: [observability]
+  user: '${LOCAL_UID:?Run make bootstrap}:${LOCAL_GID:?Run make bootstrap}'
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+services:
+  app:
+    environment:
+      ACTUATOR_WEB_EXPOSURE: ${LOCAL_ACTUATOR_EXPOSURE:-health}
+      TELEMETRY_SCRAPE_TOKEN: ${TELEMETRY_SCRAPE_TOKEN:-}
+      TRACING_ENABLED: ${LOCAL_TRACING_ENABLED:-false}
+      TRACING_SAMPLE_RATE: ${LOCAL_TRACING_SAMPLE_RATE:-0.1}
+  search:
+    environment:
+      ACTUATOR_WEB_EXPOSURE: ${LOCAL_ACTUATOR_EXPOSURE:-health}
+      TELEMETRY_INDEX_METRICS: ${LOCAL_TRACING_ENABLED:-false}
+      TRACING_ENABLED: ${LOCAL_TRACING_ENABLED:-false}
+      TRACING_SAMPLE_RATE: ${LOCAL_TRACING_SAMPLE_RATE:-0.1}
+  observability-init:
+    profiles: [observability]
+    image: python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+    user: '0:0'
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    entrypoint: [chown, '${LOCAL_UID}:${LOCAL_GID}', /prometheus, /tempo, /grafana]
+    volumes:
+      - prometheus-data:/prometheus
+      - tempo-data:/tempo
+      - grafana-data:/grafana
+  prometheus:
+    <<: *observer
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    mem_limit: 512m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+    depends_on:
+      observability-init: {condition: service_completed_successfully}
+    volumes:
+      - prometheus-data:/prometheus
+      - ./docker/observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/observability/rules.yaml:/etc/prometheus/rules.yml:ro
+      - ./.local/observability/scrape-token:/run/observability/scrape-token:ro
+  tempo:
+    <<: *observer
+    image: grafana/tempo:2.8.2@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
+    mem_limit: 512m
+    command: [-config.file=/etc/tempo/tempo.yaml]
+    depends_on:
+      observability-init: {condition: service_completed_successfully}
+    volumes:
+      - tempo-data:/var/tempo
+      - ./docker/observability/tempo.yaml:/etc/tempo/tempo.yaml:ro
+  grafana:
+    <<: *observer
+    image: grafana/grafana:12.1.1@sha256:a1701c2180249361737a99a01bc770db39381640e4d631825d38ff4535efa47d
+    mem_limit: 384m
+    ports: ['127.0.0.1:${GRAFANA_PORT:-18300}:3000']
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/observability/grafana-password
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./docker/observability/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./docker/observability/grafana/dashboards/provider.yaml:/etc/grafana/provisioning/dashboards/provider.yaml:ro
+      - ./docker/observability/grafana/dashboards:/var/lib/dashboards:ro
+      - ./.local/observability/grafana-password:/run/observability/grafana-password:ro
+    depends_on:
+      observability-init: {condition: service_completed_successfully}
+  analytics-metrics:
+    <<: *observer
+    image: ${ANALYTICS_PUBLISHER_IMAGE:-legacy-to-ai-analytics-publisher:local}
+    entrypoint: [python, /metrics.py]
+    mem_limit: 128m
+    environment:
+      PGHOST: db
+      PGDATABASE: legacy_analytics
+      PGUSER: analytics_reader
+      PGPASSWORD: ${ANALYTICS_READER_PASSWORD:?Run make bootstrap}
+      PGOPTIONS: '-c statement_timeout=3000'
+    volumes:
+      - ./docker/observability/analytics.py:/metrics.py:ro
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  prometheus-data:
+  tempo-data:
+  grafana-data:
