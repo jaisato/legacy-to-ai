@@ -33,12 +33,14 @@ tool identities, counts and individual findings under `.local/audit`.
 | Analytics ingest | 0 / 0 | 0 / 0 |
 | Analytics publisher | 99 / 2 | 48 / 0 |
 
-These results come from the first runtime build and a second candidate with
-the published Java patch versions and the Debian trixie publisher base.
-The repeated Spring findings in the JVM images remain open. Spring
-Framework 6.2.19 is the final planned release in that open source line.
-The remaining publisher distribution findings have no fix reported by
-this scan. See [Spring Framework 6.2.19 release](https://spring.io/blog/2026/06/08/spring-framework-7-0-8-and-6-2-19-available-now/).
+Those results document the initial build and the first patched
+candidate. A subsequent audit on 2026-11-20 after upgrading to Spring
+Framework 7.0.11 found zero high or critical findings in each Java image.
+The Go image also had zero. The Python publisher's trixie-security update
+resolved its fixable zlib advisory. Its remaining 47 high Debian findings
+had no fix listed by the scanner, and it had zero critical findings.
+See [Spring remediation](https://spring.io/security/cve-2026-47890/) and
+[Debian DSA-6613-1](https://security-tracker.debian.org/tracker/DSA-6613-1).
 
 Candidate promotion remains pending on sustained index freshness, security
 triage and the remote acceptance inputs. The production preflight, release
