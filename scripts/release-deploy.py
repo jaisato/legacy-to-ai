@@ -4,11 +4,13 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
+from http.client import HTTPException, HTTPSConnection
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import time
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -105,6 +107,85 @@ def render(command, env, manifest):
     return len(services)
 
 
+def access_headers(path):
+    data = json.loads(private(path).read_text())
+    client_id, client_secret = data["client_id"], data["client_secret"]
+    if not (re.fullmatch(r"[A-Za-z0-9.\-]{1,128}", client_id)
+            and re.fullmatch(r"[A-Za-z0-9._\-]{1,256}", client_secret)):
+        raise ValueError("Invalid Cloudflare Access service token file")
+    return {"CF-Access-Client-Id": client_id, "CF-Access-Client-Secret": client_secret}
+
+
+def readiness(headers):
+    # Connect directly to the fixed HTTPS hostname. Never follow login redirects.
+    connection = HTTPSConnection(CLOUD_HOST, timeout=5)
+    try:
+        connection.request("GET", "/actuator/health/readiness", headers=headers)
+        response = connection.getresponse()
+        body = response.read(4097)
+        return response.status, response.getheader("Location", ""), body
+    finally:
+        connection.close()
+
+
+def verify_access(team, headers, *, seconds=90):
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            anonymous, location, _ = readiness({})
+            authenticated, _, body = readiness(headers)
+            login = urlsplit(location)
+            denied = anonymous in (401, 403) or (
+                anonymous in (302, 303, 307, 308)
+                and login.scheme == "https" and login.netloc == f"{team}.cloudflareaccess.com"
+                and login.path.startswith("/cdn-cgi/access/login/"))
+            if denied and authenticated == 200 and len(body) <= 4096 and json.loads(body)["status"] == "UP":
+                return
+        except (HTTPException, OSError, ValueError, KeyError, TypeError):
+            pass
+        if time.monotonic() >= deadline:
+            raise ValueError("Cloudflare Access denial or authenticated origin readiness could not be verified")
+        time.sleep(3)
+
+
+def apply(command, env, team, headers):
+    def run(*items, timeout=900, capture=False):
+        return subprocess.run([*command, *items], env=env, cwd=ROOT, check=True,
+                              timeout=timeout, capture_output=capture, text=capture).stdout
+
+    run("--profile", "search", "--profile", "analytics", "--profile", "ingress", "pull")
+    run("--profile", "ingress", "run", "--rm", "--no-deps", "cloudflared",
+        "tunnel", "--config", "/etc/cloudflared/config.json", "ingress", "validate")
+    run("up", "-d", "--no-build", "--wait", "--wait-timeout", "300")
+    run("run", "--rm", "--no-deps", "connector-init")
+    run("--profile", "search", "--profile", "analytics", "up", "-d", "--no-build",
+        "--wait", "--wait-timeout", "600")
+    run("--profile", "search", "run", "--rm", "--no-deps", "--entrypoint", "python",
+        "maintenance", "/generations.py", "upgrade-v3")
+
+    for service, variable in (("app", "APP_IMAGE"), ("search", "SEARCH_IMAGE"),
+                              ("analytics-ingest", "ANALYTICS_INGEST_IMAGE"),
+                              ("analytics-code", "ANALYTICS_PUBLISHER_IMAGE")):
+        identifier = run("--profile", "search", "--profile", "analytics", "ps", "-q", service,
+                         capture=True).strip()
+        if not re.fullmatch(r"[0-9a-f]{12,64}", identifier):
+            raise ValueError(f"Expected one running {service} container")
+        actual = subprocess.check_output(
+            ["docker", "inspect", "--format", "{{.Image}}", identifier], env=env, text=True, timeout=10).strip()
+        expected = subprocess.check_output(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", env[variable]], env=env, text=True, timeout=10).strip()
+        if actual != expected:
+            raise ValueError(f"{service} is running a different image from the manifest")
+
+    # The ingress file is atomically replaced. A new container binds the new inode.
+    run("--profile", "ingress", "up", "-d", "--no-deps", "--no-build", "--force-recreate", "cloudflared")
+    verify_access(team, headers)
+
+
+def image_env(manifest):
+    return {env_name: manifest["images"][name] for name, (env_name, _) in IMAGES.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("fingerprint", "check", "deploy", "rollback"))
@@ -114,6 +195,7 @@ def main():
     parser.add_argument("--cloudflare-team")
     parser.add_argument("--cloudflare-audience")
     parser.add_argument("--cloudflare-credentials", type=Path)
+    parser.add_argument("--access-service-token", type=Path)
     args = parser.parse_args()
     if args.action == "fingerprint":
         print(migrations())
@@ -122,13 +204,15 @@ def main():
         parser.error("Set the Cloudflare team, Access audience and credential path")
     if args.action != "rollback" and not args.manifest:
         parser.error("Set --manifest to the immutable release manifest")
+    if args.action != "check" and not args.access_service_token:
+        parser.error("Set --access-service-token to the owner-only Cloudflare service token file")
     os.umask(0o077)
+    headers = access_headers(args.access_service_token) if args.access_service_token else None
     with exclusive(args.state):
         active = args.state / "active.json"
         previous = args.state / "previous.json"
         manifest = release(previous if args.action == "rollback" else args.manifest)
-        if active.exists():
-            release(active, match_schema=args.action == "rollback")
+        was_active = release(active, match_schema=args.action == "rollback") if active.exists() else None
         credentials = private(args.cloudflare_credentials)
         config = args.state / "ingress.json"
         named_tunnel = ingress(args.cloudflare_team, args.cloudflare_audience, credentials)
@@ -136,7 +220,7 @@ def main():
         if args.action == "check":
             config = args.state / "ingress-check.json"
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "XDG_RUNTIME_DIR") if k in os.environ}
-        env.update({env_name: manifest["images"][name] for name, (env_name, _) in IMAGES.items()})
+        env.update(image_env(manifest))
         env.update(CLOUDFLARE_CONFIG=str(config.absolute()), CLOUDFLARE_CREDENTIALS=str(credentials))
         command = ["docker", "compose", "--project-name", "legacy-to-ai-prod", "--env-file", str(private(args.env)),
                    "-f", "compose.yaml", "-f", "compose.search.yaml", "-f", "compose.analytics.yaml", "-f", "compose.production.yaml"]
@@ -146,25 +230,26 @@ def main():
             print(f"Validated {count} Compose services with immutable images and no published ports")
             return
 
-        def run(*items, timeout=900):
-            subprocess.run([*command, *items], env=env, cwd=ROOT, check=True, timeout=timeout)
-
-        # The tunnel starts after the data services and active index are ready.
-        run("--profile", "search", "--profile", "analytics", "--profile", "ingress", "pull")
-        run("up", "-d", "--no-build", "--wait", "--wait-timeout", "300")
-        run("run", "--rm", "--no-deps", "connector-init")
-        run("--profile", "search", "--profile", "analytics", "up", "-d", "--no-build", "--wait", "--wait-timeout", "600")
-        run("--profile", "search", "run", "--rm", "--no-deps", "--entrypoint", "python",
-            "maintenance", "/generations.py", "upgrade-v3")
-        run("--profile", "ingress", "up", "-d", "--no-deps", "--no-build", "cloudflared")
-        if active.exists() and json.loads(active.read_text()) != manifest:
-            atomic_json(previous, json.loads(active.read_text()))
+        try:
+            apply(command, env, args.cloudflare_team, headers)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            if was_active and was_active != manifest and was_active["migration_sha256"] == migrations():
+                print("Release verification failed. Restoring the previously verified compatible release.", flush=True)
+                try:
+                    apply(command, env | image_env(was_active), args.cloudflare_team, headers)
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    raise ValueError("Release and automatic restoration both failed") from None
+                raise ValueError(f"Release failed. Verified restoration of {was_active['commit']}") from None
+            raise
+        if was_active and was_active != manifest:
+            atomic_json(previous, was_active)
         atomic_json(active, manifest)
-        print(f"Applied release {manifest['commit']} on the current Docker host")
+        print(f"Applied release {manifest['commit']} and verified Cloudflare Access and origin readiness")
+
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, OSError) as failure:
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as failure:
         raise SystemExit(str(failure)) from None

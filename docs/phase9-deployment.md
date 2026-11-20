@@ -41,29 +41,45 @@ publication depends on the agreed real-model, quality and security evidence.
 
 ## Preflight, apply and verify
 
-Run the following on the destination host with its approved release manifest
-and tunnel values. `DEPLOY_ARGS` is a Make argument containing the paths and
-the public Cloudflare identifiers, never the secret itself.
+Use the approved Hetzner SSH user and host. Record the verified host key in
+`known_hosts` before connecting. Confirm that SSH authentication succeeds and
+the project's account can use Docker and Compose on that host.
+
+```sh
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_HOST" 'docker info --format "{{.OSType}}" && docker compose version'
+```
+
+Add a Cloudflare Access Service Auth policy for a dedicated service token.
+Place its `client_id` and `client_secret` in an owner-only JSON file on the
+VPS. Use an Access policy and token restricted to this application. The
+deployment command reads the file directly and prints only verification
+results. The same credential verifies rollback.
+
+Run these commands from the project checkout on the VPS. `DEPLOY_ARGS`
+contains file paths and the Cloudflare team and audience identifiers.
 
 ```sh
 make deploy-check DEPLOY_ARGS='--manifest release.json --cloudflare-team TEAM --cloudflare-audience AUD --cloudflare-credentials /secure/legacy-tunnel.json'
-make deploy DEPLOY_ARGS='--manifest release.json --cloudflare-team TEAM --cloudflare-audience AUD --cloudflare-credentials /secure/legacy-tunnel.json'
+make deploy DEPLOY_ARGS='--manifest release.json --cloudflare-team TEAM --cloudflare-audience AUD --cloudflare-credentials /secure/legacy-tunnel.json --access-service-token /secure/legacy-access.json'
+make rollback DEPLOY_ARGS='--cloudflare-team TEAM --cloudflare-audience AUD --cloudflare-credentials /secure/legacy-tunnel.json --access-service-token /secure/legacy-access.json'
 ```
 
-The wrapper pulls the pinned images, waits for core health, registers Connect,
-starts the analytics/search profiles and checks the active generation before
-starting the tunnel. It records the active manifest only after those checks.
-Ensure the outside hostname returns Access authentication to unauthenticated
-clients, verify rejection of a mismatched Access audience, then use an approved
-identity to check application login, search, assistant and index propagation.
-Check the production model route and the live health after a restart.
+The wrapper pulls pinned images with the VPS registry credential, validates
+the tunnel configuration, waits for dependencies, checks the active
+generation, and compares the running image IDs to the manifest digests.
+It verifies that the public HTTPS endpoint denies anonymous access and that
+the scoped Access token reaches the application's readiness endpoint. Those
+checks run for deploy and rollback before the active manifest is recorded.
+Verify user login, search, assistant and index propagation with an approved
+application identity after rollout. Validate the model route with that same
+synthetic account.
 
-`make rollback` takes the same tunnel/env arguments and chooses the prior
-manifest. It requires that the prior release and current checkout share the
-migration fingerprint. A schema-changing rollback requires restoration of a
-compatible backup into an isolated recovery stack and verification before
-routing traffic. If a rollout stops midway, retain its Compose output and
-check current running images before deciding whether to reapply or restore.
+Rollback selects the previously verified manifest with the checkout's migration
+fingerprint. If a deploy or rollback fails and the previously active manifest
+has the same fingerprint, the wrapper reapplies it and repeats the checks.
+The command still reports the failed operation. For schema changes use a
+compatible backup and verify its restore in an isolated recovery stack before
+routing traffic.
 
 The local preflight used synthetic inputs against 37 rendered services and
 the pinned Cloudflare connector's ingress validator. Live Tunnel/Access
