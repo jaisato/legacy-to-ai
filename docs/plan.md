@@ -35,8 +35,8 @@ REST /api/v1 for customers/products/orders/search/assistant. Writes require idem
 | 6 AI experience | Search/assistant; MCP/UI | authorized cited answers, abstention, read-only tools | implemented; [functional verification](phase6-assistant.md) |
 | 7 Operations | OTel/dashboards; alerts/runbooks | end-to-end traces, freshness, errors/resources/cost | native tracing, scraping and alert rules verified. See [operations](phase7-operations.md). Cost depends on the production provider and performance is measured in phase 8 |
 | 8 Acceptance | Evals; load/chaos | reproducible passing thresholds with failed attempts retained | corpus, full fixture and short diagnostics implemented. Initial acceptance fails assistant and freshness targets. See [acceptance evidence](phase8-acceptance.md) |
-| 9 Production | Hardening/deploy; backup/rollback | Hetzner/Cloudflare service, restore and rollback drill | pending: destination/access |
-| 10 Portfolio | Documentation/demo/release | README/ADRs/video/metrics/immutable candidate | pending |
+| 9 Production | Hardening/deploy; backup/rollback | Hetzner/Cloudflare service, restore and rollback drill | immutable Compose and Access preflight verified locally. VPS deployment, qualified images, credentials and remote rollback remain pending |
+| 10 Portfolio | Documentation/demo/release | README/ADRs/video/metrics/immutable candidate | native demo, ADRs and local SBOM/audit evidence available. Release publication is pending. See [portfolio](phase10-portfolio.md) |
 
 First useful release: phases 0–3. Full completion includes all phases. Estimated 120–180 hours, not a completion promise.
 

@@ -24,6 +24,9 @@ Operations telemetry is available with `make ops-up`. See the
 [operations runbook](docs/phase7-operations.md) for Grafana, trace checks
 and alert procedures.
 
+The [portfolio runbook](docs/phase10-portfolio.md) shows how to reproduce the
+native recovery demo and inspect candidate SBOMs and audit results.
+
 ## Native Docker
 
 Requires Docker Engine and Compose on Linux x86_64 or WSL2 x86_64. Application builds and Java
