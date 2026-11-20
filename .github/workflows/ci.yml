@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: make test
       - run: python3 scripts/test-cdc-register.py
+      - run: python3 scripts/test-release-deploy.py
       - run: make local-core-up local-check
       - if: always()
         run: if test -f .env.local; then bash scripts/local.sh down; fi
