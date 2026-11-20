@@ -39,6 +39,14 @@ test-search:
 test-real-model:
 	python3 scripts/test-real-model.py
 
+.PHONY: audit-candidate
+audit-candidate:
+	python3 scripts/audit-candidate.py $(AUDIT_ARGS)
+
+.PHONY: portfolio-demo
+portfolio-demo:
+	node scripts/record-portfolio-demo.cjs
+
 .PHONY: reconcile
 reconcile:
 	$(COMPOSE) --profile search run --rm --no-deps maintenance

@@ -20,6 +20,9 @@ The local generation model downloads approximately 4.7 GB once and has an 8 GiB
 container memory limit, in addition to the existing stack. It runs separately from
 BGE-M3. The assistant is available at `/shop/assistant` after login.
 
+The [portfolio runbook](docs/phase10-portfolio.md) shows how to reproduce the
+native recovery demo and inspect candidate SBOMs and audit results.
+
 ## Native Docker
 
 Requires Docker Engine and Compose on Linux x86_64 or WSL2 x86_64. Application builds and Java
