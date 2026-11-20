@@ -1,11 +1,14 @@
 package com.jasato.search;
 
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.ollama.OllamaEmbeddingModel;
 import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.ollama.api.OllamaEmbeddingOptions;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.*;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -29,6 +32,25 @@ public class IndexConfig {
     var template = new TransactionTemplate(new DataSourceTransactionManager(ds));
     template.setTimeout(45);
     return template;
+  }
+
+  @Bean(destroyMethod = "close")
+  @Profile("!migrate")
+  @ConditionalOnProperty(name = "index.enabled", havingValue = "true", matchIfMissing = true)
+  AutoCloseable indexPolling(
+      IndexWorker worker, @Value("${index.worker-concurrency:8}") int concurrency) {
+    if (concurrency < 1 || concurrency > 8)
+      throw new IllegalArgumentException("Index worker concurrency must be between 1 and 8");
+    var executor =
+        Executors.newScheduledThreadPool(
+            concurrency, Thread.ofPlatform().daemon().name("index-worker-", 0).factory());
+    for (int slot = 0; slot < concurrency; slot++) {
+      // Keep one worker serving the oldest work across retained and building generations.
+      boolean preferActive = slot != 0;
+      executor.scheduleWithFixedDelay(
+          () -> worker.scheduled(preferActive), slot * 10L, 35, TimeUnit.MILLISECONDS);
+    }
+    return executor::shutdownNow;
   }
 
   // Preserve the reviewed context and truncation policy on the wire.

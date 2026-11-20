@@ -5,7 +5,6 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -37,46 +36,36 @@ public class IndexWorker {
     this.enabled = enabled;
   }
 
-  @Scheduled(fixedDelay = 100)
   public void scheduled() {
+    scheduled(false);
+  }
+
+  void scheduled(boolean preferActive) {
     if (enabled)
       try {
-        processOne();
+        HttpBudget.call(() -> processWithinBudget(preferActive));
       } catch (RuntimeException unavailable) {
         /* Database outage: no acknowledgement; next bounded tick retries. */
       }
   }
 
   public boolean processOne() {
-    return HttpBudget.call(this::processWithinBudget);
+    return HttpBudget.call(() -> processWithinBudget(false));
   }
 
-  private boolean processWithinBudget() {
+  private boolean processWithinBudget(boolean preferActive) {
     return Boolean.TRUE.equals(
         tx.execute(
             status -> {
-              var candidates =
-                  db.queryForList(
-                      "SELECT s.* FROM indexing.generation_state s JOIN indexing.generations g ON g.id=s.generation_id WHERE s.status='pending' AND s.retry_at<=now() AND g.collection_ready AND g.lifecycle IN ('active','building','validating','retired') AND (NOT (SELECT gated FROM indexing.generation_control) OR EXISTS(SELECT 1 FROM indexing.generation_operations o WHERE o.target_id=g.id AND o.kind='recover' AND o.phase IN ('pending','validating'))) ORDER BY s.retry_at,s.updated_at,s.generation_id LIMIT 1");
+              MaintenanceFence.lockShared(db);
+              var candidates = claim(preferActive);
+              if (preferActive && candidates.isEmpty()) candidates = claim(false);
               if (candidates.isEmpty()) return false;
               var candidate = candidates.getFirst();
               UUID tenant = (UUID) candidate.get("tenant_id"),
                   id = (UUID) candidate.get("aggregate_id"),
                   generation = (UUID) candidate.get("generation_id");
               String type = (String) candidate.get("aggregate_type");
-              MaintenanceFence.recovery(db, generation);
-              if (db.queryForObject(
-                      "SELECT count(*) FROM indexing.generations WHERE id=? AND collection_ready AND lifecycle IN ('active','building','validating','retired')",
-                      Integer.class,
-                      generation)
-                  != 1) return false;
-              var anchors =
-                  db.queryForList(
-                      "SELECT desired_version FROM indexing.state WHERE tenant_id=? AND aggregate_type=? AND aggregate_id=? FOR UPDATE SKIP LOCKED",
-                      tenant,
-                      type,
-                      id);
-              if (anchors.isEmpty()) return false;
               var rows =
                   db.queryForList(
                       "SELECT * FROM indexing.generation_state WHERE generation_id=? AND tenant_id=? AND aggregate_type=? AND aggregate_id=? AND status='pending' AND retry_at<=now() FOR UPDATE",
@@ -124,6 +113,27 @@ public class IndexWorker {
               }
               return true;
             }));
+  }
+
+  // Select and lock the next free entity in the same statement, including all its generations.
+  private java.util.List<java.util.Map<String, Object>> claim(boolean activeOnly) {
+    return db.queryForList(
+        """
+                      SELECT s.tenant_id,s.aggregate_type,s.aggregate_id,s.generation_id
+                      FROM indexing.generation_state s
+                      JOIN indexing.generations g ON g.id=s.generation_id
+                      JOIN indexing.state a USING (tenant_id,aggregate_type,aggregate_id)
+                      WHERE s.status='pending' AND s.retry_at<=now() AND g.collection_ready
+                        AND (NOT ? OR g.lifecycle='active')
+                        AND g.lifecycle IN ('active','building','validating','retired')
+                        AND (NOT (SELECT gated FROM indexing.generation_control)
+                             OR EXISTS (SELECT 1 FROM indexing.generation_operations o
+                                        WHERE o.target_id=g.id AND o.kind='recover'
+                                          AND o.phase IN ('pending','validating')))
+                      ORDER BY s.retry_at,s.updated_at,s.generation_id
+                      LIMIT 1 FOR UPDATE OF a SKIP LOCKED
+                      """,
+        activeOnly);
   }
 
   // Caller holds maintenance fence, then the same state row lock as normal indexing.
