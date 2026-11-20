@@ -1,0 +1,30 @@
+{
+  "revision": "1",
+  "languages": [
+    "es",
+    "ca",
+    "en"
+  ],
+  "development": {
+    "search": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "transaction": [
+      0,
+      4
+    ],
+    "negative": [
+      0,
+      4
+    ]
+  },
+  "sha256": {
+    "catalog.json": "2ff5fb7a44e1e3e6948de91e6da57c9ed59ab9f4e52ad4fd0a786ffa1382c4d9",
+    "assistant.json": "454860f24b99521403b3dc65b5335b287191e68ea1ed44652695d1c031c76f49"
+  }
+}

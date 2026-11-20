@@ -3,6 +3,14 @@ COMPOSE = bash scripts/local.sh
 .PHONY: bootstrap local-up local-check local-down test
 bootstrap:
 	bash scripts/bootstrap.sh
+.PHONY: deploy-check deploy rollback
+deploy-check:
+	python3 scripts/release-deploy.py check $(DEPLOY_ARGS)
+deploy:
+	python3 scripts/release-deploy.py deploy $(DEPLOY_ARGS)
+rollback:
+	python3 scripts/release-deploy.py rollback $(DEPLOY_ARGS)
+
 local-core-up: bootstrap
 	$(COMPOSE) up --build --wait --wait-timeout 300
 	$(COMPOSE) run --rm --no-deps connector-init
@@ -13,7 +21,7 @@ local-check:
 	bash scripts/local-check.sh
 local-down:
 	$(COMPOSE) --profile search --profile analytics --profile assistant --profile observability down
-test: test-generation-cli
+test: test-generation-cli eval-validate
 	bash scripts/test.sh
 .PHONY: seed format
 seed:
@@ -72,6 +80,24 @@ test-generation-cli:
 	python3 scripts/test-generation-cli.py
 	python3 scripts/test-bounds-harness.py
 	python3 scripts/test-generation-init.py
+
+.PHONY: eval eval-validate
+eval:
+	python3 evaluation/evaluate.py $(EVAL_ARGS)
+
+eval-validate:
+	python3 evaluation/evaluate.py --validate
+
+.PHONY: eval-dataset
+eval-dataset:
+	bash evaluation/seed-dataset.sh
+
+.PHONY: eval-load chaos
+eval-load:
+	python3 evaluation/load.py $(LOAD_ARGS)
+
+chaos:
+	python3 evaluation/load.py --outage 300 $(LOAD_ARGS)
 
 .PHONY: analytics-baseline analytics-baseline-status
 analytics-baseline:
