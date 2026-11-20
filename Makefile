@@ -13,10 +13,11 @@ rollback:
 
 local-core-up: bootstrap
 	$(COMPOSE) up --build --wait --wait-timeout 300
-	$(COMPOSE) run --rm --no-deps connector-init
+	$(COMPOSE) up -d --no-deps connector-init
+	$(COMPOSE) wait connector-init
 local-up: local-core-up
 	$(COMPOSE) --profile search --profile analytics --profile assistant up --build --wait --wait-timeout 1800
-	$(COMPOSE) --profile assistant run --rm --no-deps generation-init
+	$(MAKE) generation-init
 	$(MAKE) generation-upgrade
 local-check:
 	bash scripts/local-check.sh
@@ -122,10 +123,15 @@ analytics-reconcile:
 test-lake:
 	bash scripts/test-lake.sh
 
+.PHONY: generation-init
+generation-init:
+	$(COMPOSE) --profile assistant --profile assistant-init up -d --no-deps generation-init
+	$(COMPOSE) --profile assistant --profile assistant-init wait generation-init
+
 .PHONY: assistant-up test-real-assistant
 assistant-up: bootstrap
 	$(COMPOSE) --profile assistant up --wait --wait-timeout 1800 generation
-	$(COMPOSE) --profile assistant run --rm --no-deps generation-init
+	$(MAKE) generation-init
 	$(COMPOSE) up --build --wait app
 test-real-assistant:
 	python3 scripts/test-real-assistant.py
