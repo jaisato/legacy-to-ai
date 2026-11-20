@@ -40,7 +40,7 @@ public class SupportTickets {
   public Opened open(String principal, String key, SupportTicketRequest request) {
     if (length(request.title()) > 120
         || length(request.description()) > 2000
-        || length(request.approvedBy()) > 128
+        || length(request.approvedBy()) > 200
         || new HashSet<>(request.affectedLines()).size() != request.affectedLines().size())
       throw new DomainException(400, "Invalid request");
     // A service principal has no user row; its stable name-derived ID scopes idempotency keys.
@@ -58,7 +58,7 @@ public class SupportTickets {
             actor,
             ROUTE,
             key,
-            request,
+            request.content(),
             () -> {
               if (jdbc.queryForObject(
                       "SELECT count(*) FROM commerce.tenants WHERE id=?",
@@ -100,7 +100,7 @@ public class SupportTickets {
                               + " FROM commerce.support_tickets WHERE tenant_id=? AND external_ref=?",
                           request.tenantId(),
                           request.externalRef()));
-              if (!request.equals(asRequest(ticket)))
+              if (!request.content().equals(content(ticket)))
                 throw new DomainException(409, "Ticket reference already used for another request");
               var reference = new LinkedHashMap<String, Object>();
               for (String field : List.of("ticket_id", "external_ref", "status", "opened_at"))
@@ -114,6 +114,20 @@ public class SupportTickets {
   public Map<String, Object> get(UUID id) {
     var rows =
         jdbc.queryForList("SELECT " + TICKET + " FROM commerce.support_tickets WHERE id=?", id);
+    if (rows.isEmpty()) throw new DomainException(404, "Resource not found");
+    return ticket(rows.getFirst());
+  }
+
+  @Transactional(readOnly = true)
+  public Map<String, Object> find(UUID tenant, String externalRef) {
+    if (!externalRef.matches("[0-9a-f]{64}")) throw new DomainException(400, "Invalid request");
+    var rows =
+        jdbc.queryForList(
+            "SELECT "
+                + TICKET
+                + " FROM commerce.support_tickets WHERE tenant_id=? AND external_ref=?",
+            tenant,
+            externalRef);
     if (rows.isEmpty()) throw new DomainException(404, "Resource not found");
     return ticket(rows.getFirst());
   }
@@ -135,18 +149,16 @@ public class SupportTickets {
     }
   }
 
-  private static SupportTicketRequest asRequest(Map<String, Object> ticket) {
+  private static SupportTicketRequest.Content content(Map<String, Object> ticket) {
     @SuppressWarnings("unchecked")
     var lines = (List<String>) ticket.get("affected_lines");
-    return new SupportTicketRequest(
+    return new SupportTicketRequest.Content(
         UUID.fromString((String) ticket.get("tenant_id")),
         (String) ticket.get("external_ref"),
         (String) ticket.get("category"),
         (String) ticket.get("priority"),
         (String) ticket.get("title"),
         (String) ticket.get("description"),
-        lines,
-        (String) ticket.get("approved_by"),
-        (String) ticket.get("approval_ref"));
+        lines);
   }
 }

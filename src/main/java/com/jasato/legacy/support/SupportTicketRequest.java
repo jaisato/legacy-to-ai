@@ -20,4 +20,19 @@ public record SupportTicketRequest(
     @JsonProperty("affected_lines") @NotNull @Size(min = 1, max = 20)
         List<@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{1,16}") String> affectedLines,
     @JsonProperty("approved_by") @NotBlank String approvedBy,
-    @JsonProperty("approval_ref") @NotNull @Pattern(regexp = "[0-9a-f]{64}") String approvalRef) {}
+    @JsonProperty("approval_ref") @NotNull @Pattern(regexp = "[0-9a-f]{64}") String approvalRef) {
+  // Deduplication and idempotency ignore approval metadata, so a re-approval reuses the ticket.
+  record Content(
+      UUID tenantId,
+      String externalRef,
+      String category,
+      String priority,
+      String title,
+      String description,
+      List<String> affectedLines) {}
+
+  Content content() {
+    return new Content(
+        tenantId, externalRef, category, priority, title, description, affectedLines);
+  }
+}

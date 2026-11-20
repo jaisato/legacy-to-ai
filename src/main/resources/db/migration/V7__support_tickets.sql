@@ -10,7 +10,7 @@ CREATE TABLE commerce.support_tickets (
    AND array_to_string(affected_lines,',') ~ '^[A-Za-z0-9_-]{1,16}(,[A-Za-z0-9_-]{1,16}){0,19}$'),
  status text NOT NULL CHECK(status IN ('OPEN','ACKNOWLEDGED','CLOSED')),
  opened_by text NOT NULL CHECK(char_length(opened_by) BETWEEN 1 AND 64),
- approved_by text NOT NULL CHECK(char_length(approved_by) BETWEEN 1 AND 128),
+ approved_by text NOT NULL CHECK(char_length(approved_by) BETWEEN 1 AND 200),
  approval_ref text NOT NULL CHECK(approval_ref ~ '^[0-9a-f]{64}$'),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),

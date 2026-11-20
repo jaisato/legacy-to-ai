@@ -25,6 +25,13 @@ public class SupportTicketController {
     return ResponseEntity.status(opened.created() ? 201 : 200).body(opened.ticket());
   }
 
+  // Lets a caller recover the reference after a lost response.
+  @GetMapping
+  Map<String, Object> find(
+      @RequestParam("tenant_id") UUID tenant, @RequestParam("external_ref") String externalRef) {
+    return tickets.find(tenant, externalRef);
+  }
+
   @GetMapping("/{id}")
   Map<String, Object> get(@PathVariable UUID id) {
     return tickets.get(id);

@@ -71,6 +71,10 @@ class SupportTicketTest extends CommerceTestSupport {
     // Same Idempotency-Key, then a crash re-delivery under a new key: both return the ticket.
     assertThat(call(post(PATH), TOKEN, body, "open-1", 200)).isEqualTo(opened);
     assertThat(call(post(PATH), TOKEN, body, "open-2", 200)).isEqualTo(opened);
+    // A re-approval of the same content reuses the ticket under a new or the original key.
+    var reapproved = with(with(body, "approved_by", "second-approver"), "approval_ref", hex());
+    assertThat(call(post(PATH), TOKEN, reapproved, "open-4", 200)).isEqualTo(opened);
+    assertThat(call(post(PATH), TOKEN, reapproved, "open-1", 200)).isEqualTo(opened);
     // A different body for the same external_ref, under a new key or the original key.
     var changed = with(body, "priority", "P1");
     assertThat(call(post(PATH), TOKEN, changed, "open-3", 409).toString()).doesNotContain(ref);
@@ -93,6 +97,20 @@ class SupportTicketTest extends CommerceTestSupport {
     assertThat(ticket.path("updated_at").asText()).isNotBlank();
     assertThat(ticket.path("version").asLong()).isEqualTo(1);
     call(get(PATH + "/" + UUID.randomUUID()), TOKEN, null, null, 404);
+    var lookup = get(PATH).param("tenant_id", tenant.toString()).param("external_ref", ref);
+    assertThat(call(lookup, TOKEN, null, null, 200)).isEqualTo(ticket);
+    call(
+        get(PATH).param("tenant_id", tenant.toString()).param("external_ref", hex()),
+        TOKEN,
+        null,
+        null,
+        404);
+    call(
+        get(PATH).param("tenant_id", UUID.randomUUID().toString()).param("external_ref", ref),
+        TOKEN,
+        null,
+        null,
+        404);
 
     // external_ref is unique per tenant, not globally.
     UUID other = UUID.randomUUID();
@@ -153,6 +171,12 @@ class SupportTicketTest extends CommerceTestSupport {
       call(post(PATH), token, body, "auth", 401);
     call(get(PATH + "/" + UUID.randomUUID()), INDEX_TOKEN, null, null, 401);
     call(get(PATH + "/" + UUID.randomUUID()), null, null, null, 401);
+    call(
+        get(PATH).param("tenant_id", tenant.toString()).param("external_ref", hex()),
+        INDEX_TOKEN,
+        null,
+        null,
+        401);
     assertThat(count("SELECT count(*) FROM commerce.support_tickets WHERE tenant_id=?", tenant))
         .isZero();
   }
@@ -175,7 +199,7 @@ class SupportTicketTest extends CommerceTestSupport {
             with(body, "affected_lines", Collections.nCopies(21, "R1")),
             with(body, "affected_lines", List.of("R1", "R1")),
             with(body, "affected_lines", List.of(marker)),
-            with(body, "approved_by", "x".repeat(129)),
+            with(body, "approved_by", "x".repeat(201)),
             with(body, "approved_by", ""),
             with(body, "approval_ref", marker),
             with(body, "tenant_id", null));
@@ -212,6 +236,21 @@ class SupportTicketTest extends CommerceTestSupport {
     // Limits count code points, as the mesh contract does, not UTF-16 units.
     var rocket = with(body, "title", "🚀".repeat(120));
     call(post(PATH), TOKEN, rocket, "code-points", 201);
+    var approver = with(body(tenant, hex()), "approved_by", "x".repeat(200));
+    call(post(PATH), TOKEN, approver, "approver-limit", 201);
+    for (var lookup :
+        List.of(
+            get(PATH).param("tenant_id", tenant.toString()).param("external_ref", marker),
+            get(PATH)
+                .param("tenant_id", tenant.toString())
+                .param("external_ref", hex().toUpperCase()),
+            get(PATH).param("tenant_id", tenant.toString()),
+            get(PATH).param("tenant_id", marker).param("external_ref", hex()))) {
+      var response =
+          mvc.perform(lookup.header("Authorization", "Bearer " + TOKEN)).andReturn().getResponse();
+      assertThat(response.getStatus()).isEqualTo(400);
+      assertThat(response.getContentAsString()).isEqualTo(INVALID);
+    }
   }
 
   @Test
