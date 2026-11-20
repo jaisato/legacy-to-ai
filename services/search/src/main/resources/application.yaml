@@ -21,6 +21,20 @@ spring:
   flyway:
     enabled: false
 management:
+  tracing:
+    enabled: ${TRACING_ENABLED:false}
+    sampling:
+      probability: ${TRACING_SAMPLE_RATE:0.1}
+  otlp:
+    tracing:
+      endpoint: ${TRACING_ENDPOINT:http://tempo:4318/v1/traces}
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        legacy.embedding: true
+        legacy.assistant.model: true
+        legacy.index.freshness: true
   endpoint:
     health:
       probes:
@@ -31,7 +45,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: ${ACTUATOR_WEB_EXPOSURE:health}
 index:
   admin-token: ${INDEX_ADMIN_TOKEN:}
   service-token: ${INDEX_SERVICE_TOKEN:}

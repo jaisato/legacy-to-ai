@@ -12,7 +12,7 @@ local-up: local-core-up
 local-check:
 	bash scripts/local-check.sh
 local-down:
-	$(COMPOSE) --profile search --profile analytics --profile assistant down
+	$(COMPOSE) --profile search --profile analytics --profile assistant --profile observability down
 test: test-generation-cli
 	bash scripts/test.sh
 .PHONY: seed format
@@ -97,3 +97,11 @@ test-real-assistant:
 .PHONY: assistant-demo-order
 assistant-demo-order:
 	python3 scripts/seed-assistant-demo.py
+
+
+.PHONY: ops-up ops-check
+ops-up: bootstrap
+	LOCAL_OBSERVABILITY=1 $(COMPOSE) --profile search --profile analytics up -d --build --wait --wait-timeout 600 app search prometheus tempo grafana analytics-metrics
+
+ops-check:
+	python3 scripts/check-observability.py

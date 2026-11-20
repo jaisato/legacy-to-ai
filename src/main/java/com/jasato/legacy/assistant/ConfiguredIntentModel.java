@@ -16,6 +16,14 @@ import org.springframework.web.client.RestClient;
 @Component
 public class ConfiguredIntentModel implements IntentModel {
   private final OpenAiChatModel model;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private io.micrometer.core.instrument.MeterRegistry meters;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private io.micrometer.observation.ObservationRegistry observations =
+      io.micrometer.observation.ObservationRegistry.NOOP;
+
   private static final String POLICY =
       """
       You classify commerce read-only questions in Spanish, Catalan or English.
@@ -99,7 +107,23 @@ public class ConfiguredIntentModel implements IntentModel {
   public String plan(String question) {
     if (model == null) throw new IllegalStateException("Generation is not configured");
     var response =
-        model.call(new Prompt(List.of(new SystemMessage(POLICY), new UserMessage(question))));
+        io.micrometer.observation.Observation.createNotStarted(
+                "legacy.assistant.model", observations)
+            .observe(
+                () ->
+                    model.call(
+                        new Prompt(List.of(new SystemMessage(POLICY), new UserMessage(question)))));
+    if (meters != null) {
+      var usage = response.getMetadata().getUsage();
+      if (usage.getPromptTokens() != null)
+        meters
+            .counter("legacy.assistant.tokens", "direction", "input")
+            .increment(usage.getPromptTokens());
+      if (usage.getCompletionTokens() != null)
+        meters
+            .counter("legacy.assistant.tokens", "direction", "output")
+            .increment(usage.getCompletionTokens());
+    }
     return response.getResult().getOutput().getText();
   }
 }
