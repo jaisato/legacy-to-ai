@@ -29,6 +29,12 @@ seed:
 format:
 	bash scripts/test.sh spotless:apply
 
+.PHONY: backup restore-check
+backup:
+	python3 scripts/backup-state.py backup $(BACKUP_ARGS)
+restore-check:
+	python3 scripts/backup-state.py restore-check $(BACKUP_ARGS)
+
 .PHONY: renew-demo
 renew-demo:
 	bash scripts/seed.sh --renew-tokens
