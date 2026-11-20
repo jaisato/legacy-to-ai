@@ -61,3 +61,11 @@ percentiles are calculated independently. Both configurations missed the
 5 s indexing objective with the active and retained generations updating.
 The sets are small diagnostic runs. See [acceptance](phase8-acceptance.md)
 for the corpus, thresholds and commands for sustained workloads.
+
+The [Runtime security workflow](../.github/workflows/runtime-security.yml)
+rebuilds and scans on relevant pull requests, weekly and on demand. It
+annotates critical and fixable high findings as errors, warns on high
+findings without an available fix and retains the complete SBOM and Trivy
+reports for 30 days. The default local audit fails on all high and
+critical findings. Use `AUDIT_ARGS='--policy actionable'` for the workflow
+exit criteria.

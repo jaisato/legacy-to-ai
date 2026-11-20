@@ -1,0 +1,40 @@
+name: Runtime security
+on:
+  pull_request:
+    paths:
+      - '**/Dockerfile'
+      - '**/pom.xml'
+      - '**/go.mod'
+      - '**/go.sum'
+      - 'services/analytics-publisher/**'
+      - 'scripts/audit-candidate.py'
+      - '.github/workflows/runtime-security.yml'
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build the four runtime images
+        run: |
+          docker build -t legacy-to-ai:security-ci .
+          docker build -t legacy-to-ai-search:security-ci services/search
+          docker build -t legacy-to-ai-analytics-ingest:security-ci services/analytics-ingest
+          docker build -t legacy-to-ai-analytics-publisher:security-ci services/analytics-publisher
+      - name: Scan runtime images for actionable advisories
+        run: python3 scripts/audit-candidate.py --tag security-ci --policy actionable
+      - name: Retain SBOMs and vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-security-${{ github.sha }}
+          path: .local/audit/
+          include-hidden-files: true
+          retention-days: 30
