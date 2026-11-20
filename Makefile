@@ -21,7 +21,7 @@ local-check:
 	bash scripts/local-check.sh
 local-down:
 	$(COMPOSE) --profile search --profile analytics --profile assistant --profile observability down
-test: test-generation-cli
+test: test-generation-cli eval-validate
 	bash scripts/test.sh
 .PHONY: seed format
 seed:
@@ -74,6 +74,24 @@ test-generation-cli:
 	python3 scripts/test-generation-cli.py
 	python3 scripts/test-bounds-harness.py
 	python3 scripts/test-generation-init.py
+
+.PHONY: eval eval-validate
+eval:
+	python3 evaluation/evaluate.py $(EVAL_ARGS)
+
+eval-validate:
+	python3 evaluation/evaluate.py --validate
+
+.PHONY: eval-dataset
+eval-dataset:
+	bash evaluation/seed-dataset.sh
+
+.PHONY: eval-load chaos
+eval-load:
+	python3 evaluation/load.py $(LOAD_ARGS)
+
+chaos:
+	python3 evaluation/load.py --outage 300 $(LOAD_ARGS)
 
 .PHONY: analytics-baseline analytics-baseline-status
 analytics-baseline:
