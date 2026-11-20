@@ -109,8 +109,8 @@ runs the actual model when manually dispatched.
 ## Dependency and model pins
 
 The standalone [search Maven build](services/search/pom.xml) pins Spring Boot
-3.5.16 and Spring AI 1.1.8 on Java 21. Use the
-[Spring AI 1.1.8 source and release](https://github.com/spring-projects/spring-ai/releases/tag/v1.1.8)
+4.1.3 and Spring AI 2.0.3 on Java 21. Use the
+[Spring AI 2.0.3 source and release](https://github.com/spring-projects/spring-ai/releases/tag/v2.0.3)
 when checking its API; newer documentation can describe incompatible APIs.
 
 [Search Compose](compose.search.yaml) pins official Qdrant `v1.20.0` and Ollama

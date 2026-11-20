@@ -5,12 +5,8 @@ import java.util.List;
 import org.springframework.ai.chat.messages.*;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.*;
-import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
-import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
 
 /** Only the question crosses the model boundary. No evidence, identity, credentials or tools. */
 @Component
@@ -49,57 +45,33 @@ public class ConfiguredIntentModel implements IntentModel {
       model = null;
       return;
     }
-    var transport = new SimpleClientHttpRequestFactory();
-    transport.setConnectTimeout(Duration.ofSeconds(3));
-    transport.setReadTimeout(Duration.ofSeconds(60));
-    var api =
-        OpenAiApi.builder()
-            .baseUrl(baseUrl)
-            .apiKey(key)
-            .restClientBuilder(
-                RestClient.builder()
-                    .requestFactory(transport)
-                    .requestInterceptor(
-                        (request, body, execution) -> {
-                          try (var response = execution.execute(request, body)) {
-                            byte[] bytes = response.getBody().readNBytes(65537);
-                            if (bytes.length > 65536)
-                              throw new java.io.IOException("Model response exceeds limit");
-                            var status = response.getStatusCode();
-                            var headers = response.getHeaders();
-                            return new org.springframework.http.client.ClientHttpResponse() {
-                              public org.springframework.http.HttpStatusCode getStatusCode() {
-                                return status;
-                              }
-
-                              public String getStatusText() {
-                                return status.toString();
-                              }
-
-                              public org.springframework.http.HttpHeaders getHeaders() {
-                                return headers;
-                              }
-
-                              public java.io.InputStream getBody() {
-                                return new java.io.ByteArrayInputStream(bytes);
-                              }
-
-                              public void close() {}
-                            };
-                          }
-                        }))
-            .build();
     model =
         OpenAiChatModel.builder()
-            .openAiApi(api)
-            .retryTemplate(RetryTemplate.builder().maxAttempts(1).build())
-            .defaultOptions(
+            .options(
                 OpenAiChatOptions.builder()
+                    .baseUrl(baseUrl.replaceAll("/+$", "") + "/v1")
+                    .apiKey(key)
                     .model(name)
                     .temperature(0.0)
                     .maxTokens(256)
-                    .internalToolExecutionEnabled(false)
+                    .maxRetries(0)
+                    .timeout(Duration.ofSeconds(60))
                     .build())
+            .httpClientBuilderCustomizer(
+                builder ->
+                    builder.interceptor(
+                        chain -> {
+                          var response = chain.proceed(chain.request());
+                          try {
+                            if (response.peekBody(65537).contentLength() > 65536) {
+                              throw new java.io.IOException("Model response exceeds limit");
+                            }
+                            return response;
+                          } catch (java.io.IOException | RuntimeException invalid) {
+                            response.close();
+                            throw invalid;
+                          }
+                        }))
             .build();
   }
 

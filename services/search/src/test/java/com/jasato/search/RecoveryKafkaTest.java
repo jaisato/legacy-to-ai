@@ -17,16 +17,16 @@ import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 @Testcontainers
 class RecoveryKafkaTest {
   @Container
-  static final PostgreSQLContainer<?> pg =
-      new PostgreSQLContainer<>(
+  static final PostgreSQLContainer pg =
+      new PostgreSQLContainer(
           DockerImageName.parse(
                   "postgres:17-alpine@sha256:d3244e8ce3f165ee3c93d9c4a4b1d0fe48b3a89e2287b717fdcbbde92d405065")
               .asCompatibleSubstituteFor("postgres"));
