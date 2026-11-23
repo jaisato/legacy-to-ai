@@ -7,6 +7,10 @@ jobs:
   real-model:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      OLLAMA_CPUS: '2'
+      OLLAMA_NUM_PARALLEL: '1'
+      INDEX_WORKER_CONCURRENCY: '2'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Start CDC and CPU search with the reviewed BGE-M3 model
