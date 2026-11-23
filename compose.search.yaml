@@ -97,7 +97,7 @@ services:
       OLLAMA_KEEP_ALIVE: '-1'
     volumes: [ollama-models:/models]
     mem_limit: 4g
-    cpus: 4
+    cpus: ${OLLAMA_CPUS:-4}
     restart: unless-stopped
     depends_on:
       ollama-data-init:
