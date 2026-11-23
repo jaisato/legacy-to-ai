@@ -1,0 +1,120 @@
+name: Private release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Reviewed 40-character commit from main
+        required: true
+        type: string
+      publish:
+        description: Publish the audited images privately to GHCR
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+  packages: write
+
+concurrency:
+  group: private-release-candidate
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: github.repository == 'jaisato/legacy-to-ai' && github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CANDIDATE_COMMIT: ${{ inputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check CI evidence and select the exact source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$CANDIDATE_COMMIT" HEAD
+          for workflow in ci.yml real-model.yml; do
+            gh run list --workflow "$workflow" --branch main --commit "$CANDIDATE_COMMIT" \
+              --limit 30 --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -Fx true
+          done
+          git checkout --detach "$CANDIDATE_COMMIT"
+          echo "Checked out $CANDIDATE_COMMIT"
+      - name: Build and audit the candidate images
+        run: |
+          set -euo pipefail
+          label="org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+          revision="org.opencontainers.image.revision=$CANDIDATE_COMMIT"
+          docker build --label "$label" --label "$revision" -t legacy-to-ai:release-ci .
+          for component in search analytics-ingest analytics-publisher; do
+            docker build --label "$label" --label "$revision" \
+              -t "legacy-to-ai-${component}:release-ci" "services/$component"
+          done
+          python3 scripts/audit-candidate.py --tag release-ci --policy actionable
+      - name: Retain the audit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-audit-${{ inputs.commit }}
+          path: .local/audit/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Publish private digests and write the deployment manifest
+        if: inputs.publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -r -- "$DOCKER_CONFIG"' EXIT
+          components=(app search analytics-ingest analytics-publisher)
+          namespace="ghcr.io/$GITHUB_REPOSITORY"
+
+          require_private() {
+            local component=$1 status
+            status=$(curl --silent --show-error --max-time 20 --output /dev/null \
+              --write-out '%{http_code}' "https://ghcr.io/token?scope=repository:$GITHUB_REPOSITORY-$component:pull")
+            if [[ "$status" != 401 && "$status" != 403 ]]; then
+              echo "::error::Cannot confirm restricted access to $namespace-$component (HTTP $status)"
+              return 1
+            fi
+          }
+
+          for component in "${components[@]}"; do require_private "$component"; done
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          images='{}'
+          for component in "${components[@]}"; do
+            local_image="legacy-to-ai-$component:release-ci"
+            if [[ "$component" == app ]]; then local_image=legacy-to-ai:release-ci; fi
+            package="$namespace-$component"
+            target="$package:$CANDIDATE_COMMIT"
+            docker tag "$local_image" "$target"
+            push_log="$RUNNER_TEMP/push-$component.log"
+            docker push "$target" | tee "$push_log"
+            digest=$(awk -v tag="$CANDIDATE_COMMIT:" '$1==tag && $2=="digest:" {print $3}' "$push_log")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            registry_digest=$(docker buildx imagetools inspect "$target" --format '{{.Manifest.Digest}}')
+            [[ "$registry_digest" == "$digest" ]]
+            require_private "$component"
+            images=$(jq --arg name "$component" --arg image "$package@$digest" '.[$name]=$image' <<< "$images")
+          done
+          migration_sha256=$(python3 scripts/release-deploy.py fingerprint)
+          jq -n --arg commit "$CANDIDATE_COMMIT" --arg migration_sha256 "$migration_sha256" \
+            --argjson images "$images" '{commit:$commit,migration_sha256:$migration_sha256,images:$images}' > release.json
+      - name: Retain the immutable deployment manifest
+        if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-${{ inputs.commit }}
+          path: release.json
+          if-no-files-found: error
+          retention-days: 90

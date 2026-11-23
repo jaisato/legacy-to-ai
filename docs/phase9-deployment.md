@@ -39,6 +39,21 @@ a private package. Obtain the schema fingerprint with
 `python3 scripts/release-deploy.py fingerprint` on its commit. Release
 publication depends on the agreed real-model, quality and security evidence.
 
+## Publish a qualified candidate
+
+Run the [Private release candidate workflow](../.github/workflows/release-candidate.yml)
+from `main` with the full commit SHA covered by the local acceptance evidence.
+The workflow checks the successful CI and real-model runs for that commit and
+audits the built images. Enable `publish` to push the four scanned Linux amd64 images to
+private GHCR packages. The workflow verifies their digests and saves
+`release.json` in the artifact named for that commit. Keep a copy with the
+qualified release evidence for deploy and rollback.
+
+The GHCR packages are linked to this private repository when first published.
+If an existing package belongs to another repository, grant this repository's
+workflow access through the package's GitHub settings. The VPS pulls with its
+own scoped registry credential.
+
 ## Preflight, apply and verify
 
 Use the approved Hetzner SSH user and host. Record the verified host key in
