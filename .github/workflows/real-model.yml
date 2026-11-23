@@ -9,8 +9,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Start complete CPU stack with reviewed BGE-M3
-        run: make local-up
+      - name: Start CDC and CPU search with the reviewed BGE-M3 model
+        run: |
+          make bootstrap
+          bash scripts/local.sh up -d --build --wait --wait-timeout 300
+          bash scripts/local.sh run --rm --no-deps connector-init
+          bash scripts/local.sh --profile search up -d --build --wait --wait-timeout 900 search
+          make generation-upgrade
       - name: Seed synthetic identities and documents
         run: make seed
       - name: Verify actual model search, permissions and freshness
