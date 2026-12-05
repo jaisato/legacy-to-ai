@@ -49,7 +49,7 @@ private GHCR packages. The workflow verifies their digests and saves
 `release.json` in the artifact named for that commit. Keep a copy with the
 qualified release evidence for deploy and rollback.
 
-The GHCR packages are linked to this private repository when first published.
+The GHCR packages are linked to this repository when first published.
 If an existing package belongs to another repository, grant this repository's
 workflow access through the package's GitHub settings. The VPS pulls with its
 own scoped registry credential.
