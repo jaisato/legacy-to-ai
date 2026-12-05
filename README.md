@@ -1,6 +1,6 @@
 # Legacy to AI
 
-Private portfolio project: a Spring commerce monolith with transactional outbox,
+Portfolio project: a Spring commerce monolith with transactional outbox,
 CDC-driven incremental semantic search and transactional analytical projections.
 
 Phases 0–2 provide the commerce source, permissions, outbox, Kafka and Debezium.
@@ -207,3 +207,7 @@ See [phase 5 architecture and recovery](docs/phase5-analytics.md). A single brok
 PostgreSQL instance and S3 backend are not high availability. Historical v1 events
 have no reconstructed facts. Physical erasure of old snapshots, remote deployment,
 backup/restore and sustained freshness/load targets remain separate work.
+
+## License
+
+[MIT](LICENSE).
