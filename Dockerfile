@@ -4,6 +4,13 @@ COPY pom.xml .
 COPY src src
 RUN --mount=type=cache,target=/root/.m2 mvn -B -DskipTests package
 FROM eclipse-temurin:21-jre-jammy@sha256:dff6eb46527bd293a3c06bbbe9e64e8c9f91f01905b5abbdad31761c03059d2c
+# Ubuntu USN-9730-1: refresh the runtime glibc packages before the next base digest update.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libc-bin=2.35-0ubuntu3.19 \
+        libc6=2.35-0ubuntu3.19 \
+        locales=2.35-0ubuntu3.19 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /workspace/target/legacy-to-ai-*.jar /app/application.jar
 USER 10001:10001
